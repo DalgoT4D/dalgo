@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { createAccessRequest } from '@/hooks/api/useAccess';
+import { ROLES, useRbac } from '@/lib/rbac';
 
 interface RequestAccessDialogProps {
   rtype: string;
@@ -43,6 +44,9 @@ export function RequestAccessDialog({
   const [level, setLevel] = useState<'view' | 'edit'>(defaultLevel);
   const [note, setNote] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const { hasRole } = useRbac();
+  // Members are view-only, so they can only ask for View
+  const canRequestEdit = !hasRole(ROLES.MEMBER);
 
   const handleSubmit = async () => {
     setIsSending(true);
@@ -79,7 +83,7 @@ export function RequestAccessDialog({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="view">View</SelectItem>
-                <SelectItem value="edit">Edit</SelectItem>
+                {canRequestEdit && <SelectItem value="edit">Edit</SelectItem>}
               </SelectContent>
             </Select>
           </div>

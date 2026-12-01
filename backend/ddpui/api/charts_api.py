@@ -993,6 +993,9 @@ def get_chart(request, chart_id: int):
 
 @charts_router.get("/{chart_id}/data/", response=ChartDataResponse)
 @has_permission(["can_view_charts"])
+@has_access(
+    ResourceType.CHART, AccessLevel.VIEW, get_resource_id=lambda kwargs: kwargs.get("chart_id")
+)
 def get_chart_data_by_id(request, chart_id: int, dashboard_filters: Optional[str] = None):
     """Get chart data using saved chart configuration with optional dashboard filters"""
     import json

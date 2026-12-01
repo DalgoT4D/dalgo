@@ -227,6 +227,7 @@ def get_kpi_consumers(request, kpi_id: int):
 
 @kpi_router.get("/{kpi_id}/data/", response=ChartDataResponse)
 @has_permission(["can_view_kpis"])
+@has_access(ResourceType.KPI, AccessLevel.VIEW, get_resource_id=lambda kwargs: kwargs.get("kpi_id"))
 def get_kpi_data(
     request,
     kpi_id: int,

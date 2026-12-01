@@ -40,6 +40,17 @@ def _is_admin(orguser: OrgUser) -> bool:
     )
 
 
+def _is_member(orguser: OrgUser) -> bool:
+    return orguser.new_role is not None and orguser.new_role.slug == RoleSlug.MEMBER
+
+
+def _cap_member(orguser: OrgUser, level: Optional[str]) -> Optional[str]:
+    """Members are view-only: Edit becomes View."""
+    if _is_member(orguser) and level == AccessLevel.EDIT:
+        return AccessLevel.VIEW
+    return level
+
+
 def _org_floor(orguser: OrgUser) -> str:
     """Org-default access level for this orguser's role. Missing row → model defaults."""
     prefs = OrgPreferences.objects.filter(org=orguser.org).first() or OrgPreferences()
@@ -97,6 +108,8 @@ def caller_has_direct_edit(orguser: OrgUser, rtype: str, resource) -> bool:
     Used by the General Access visibility gate: floor-only editors see the
     General Access section as read-only and cannot change the mode.
     """
+    if _is_member(orguser):
+        return False
     if is_creator_or_admin(orguser, resource):
         return True
     grants = _grants_map(orguser, rtype, [resource.pk])
@@ -122,13 +135,15 @@ def get_user_access(orguser: OrgUser, rtype: str, resource_id) -> Optional[str]:
         return None
 
     if is_creator_or_admin(orguser, row):
-        return AccessLevel.EDIT
+        return _cap_member(orguser, AccessLevel.EDIT)
 
     grants = _grants_map(orguser, rtype, [resource_id])
     granted = grants.get(str(resource_id))
     if row.is_private:
-        return granted or AccessLevel.NO_ACCESS
-    return max_access_level(granted, _org_floor(orguser)) or AccessLevel.NO_ACCESS
+        return _cap_member(orguser, granted or AccessLevel.NO_ACCESS)
+    return _cap_member(
+        orguser, max_access_level(granted, _org_floor(orguser)) or AccessLevel.NO_ACCESS
+    )
 
 
 def get_user_access_map(
@@ -153,6 +168,7 @@ def get_user_access_map(
                 levels[resource.pk] = _hide_no_access(granted)
             else:
                 levels[resource.pk] = _hide_no_access(max_access_level(granted, floor))
+        levels[resource.pk] = _cap_member(orguser, levels[resource.pk])
     return levels
 
 
@@ -210,7 +226,7 @@ def get_access_map_for_resource(org, rtype: str, resource_id) -> dict[int, str]:
     result: dict[int, str] = {}
     for user in users:
         if _is_admin(user) or (owner_id is not None and user.id == owner_id):
-            result[user.id] = AccessLevel.EDIT
+            result[user.id] = _cap_member(user, AccessLevel.EDIT)
             continue
 
         combined = user_grants.get(user.id)
@@ -218,14 +234,16 @@ def get_access_map_for_resource(org, rtype: str, resource_id) -> dict[int, str]:
             combined = max_access_level(combined, group_grants.get(gid))
 
         if is_private:
-            result[user.id] = combined or AccessLevel.NO_ACCESS
+            result[user.id] = _cap_member(user, combined or AccessLevel.NO_ACCESS)
         else:
             floor = (
                 analyst_floor
                 if user.new_role and user.new_role.slug == RoleSlug.ANALYST
                 else member_floor
             )
-            result[user.id] = max_access_level(combined, floor) or AccessLevel.NO_ACCESS
+            result[user.id] = _cap_member(
+                user, max_access_level(combined, floor) or AccessLevel.NO_ACCESS
+            )
 
     return result
 

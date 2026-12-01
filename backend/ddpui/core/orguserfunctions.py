@@ -18,6 +18,7 @@ from ddpui.models.dashboard import Dashboard
 from ddpui.models.metric import KPI, Metric
 from ddpui.models.org import Org, OrgType
 from ddpui.models.report import ReportSnapshot
+from ddpui.models.rls import OrgRls
 from ddpui.models.visualization import Chart
 from ddpui.models.org_user import (
     AcceptInvitationSchema,
@@ -482,6 +483,11 @@ def accept_invitation_v1(payload: AcceptInvitationSchema):
             existing_direct_keys.add(key)
             if share_row.resource_type == ResourceType.DASHBOARD:
                 promoted_dashboard_ids.add(int(share_row.resource_id))
+
+    # access list rows waiting on this email now belong to the new orguser
+    OrgRls.objects.filter(
+        sheet__org=target_org, orguser__isnull=True, email__iexact=invitation.invited_email
+    ).update(orguser=orguser, email=None)
 
     invitation.delete()
 

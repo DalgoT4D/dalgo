@@ -1,0 +1,52 @@
+import useSWR from 'swr';
+import { apiDelete, apiGet, apiGetBinary, apiPost, apiPut } from '@/lib/api';
+import type { MemberEntry, RowAccessStatus, UploadResponse } from '@/types/row-access';
+
+const STATUS_KEY = '/api/rls/status/';
+
+export function useRowAccessStatus(enabled: boolean) {
+  const { data, error, isLoading, mutate } = useSWR<{ data: RowAccessStatus }>(
+    enabled ? STATUS_KEY : null,
+    apiGet,
+    { revalidateOnFocus: false }
+  );
+  return { status: data?.data, isLoading, isError: !!error, mutate };
+}
+
+// replaceUploadId swaps that draft for the new file, only if the new file passes the checks
+export async function uploadAccessList(
+  file: File,
+  replaceUploadId?: number
+): Promise<UploadResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const query = replaceUploadId ? `?replace_upload_id=${replaceUploadId}` : '';
+  return apiPut(`/api/rls/draft/${query}`, formData);
+}
+
+export async function saveAccessList(uploadId: number): Promise<{ data: { invited: string[] } }> {
+  return apiPost(`/api/rls/draft/${uploadId}/save/`, {});
+}
+
+export async function discardAccessList(uploadId: number): Promise<void> {
+  return apiDelete(`/api/rls/draft/${uploadId}/`);
+}
+
+export async function downloadAccessTemplate(): Promise<void> {
+  const blob = await apiGetBinary('/api/rls/template/');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'access_list_template.csv';
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function useMemberList(uploadId: number | null) {
+  const { data, error, isLoading } = useSWR<{ data: MemberEntry[] }>(
+    uploadId ? `/api/rls/members/?upload_id=${uploadId}` : null,
+    apiGet,
+    { revalidateOnFocus: false }
+  );
+  return { members: data?.data, isLoading, isError: !!error };
+}

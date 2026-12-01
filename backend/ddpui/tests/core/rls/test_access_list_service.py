@@ -1,0 +1,242 @@
+"""Access list upload: parse, review checks, draft, save, discard."""
+
+from unittest.mock import patch
+
+import pytest
+from django.contrib.auth.models import User
+from django.utils import timezone
+
+from ddpui.core.rls import access_list_service as svc
+from ddpui.core.rls.exceptions import (
+    AccessListBlockedError,
+    DraftExistsError,
+    DraftNotCurrentError,
+)
+from ddpui.models.org import Org
+from ddpui.models.org_user import Invitation, OrgUser
+from ddpui.models.rls import OrgRls, OrgRlsSheet
+from ddpui.models.role_based_access import Role
+from ddpui.tests.api_tests.test_user_org_api import seed_db  # pylint: disable=unused-import
+
+pytestmark = pytest.mark.django_db
+
+# warehouse: two tables; only one has taluka
+TABLES = {
+    ("prod", "visits"): {"District": ["Pune", "Nashik", "Jalna"], "taluka": ["Haveli", "Niphad"]},
+    ("prod", "dams"): {"district": ["Pune", "Nashik"]},
+}
+
+
+class FakeInspector:
+    def get_schema_names(self):
+        return ["prod", "information_schema"]
+
+    def get_table_names(self, schema):
+        return [t for s, t in TABLES if s == schema]
+
+    def get_view_names(self, schema):
+        return []
+
+    def get_columns(self, table_name, schema):
+        return [{"name": c} for c in TABLES[(schema, table_name)]]
+
+
+class FakeClient:
+    inspect_obj = FakeInspector()
+
+
+def fake_distinct(_client, table_key, column_name):
+    schema, name = table_key.split(".")
+    return TABLES[(schema, name)][column_name]
+
+
+@pytest.fixture
+def org(seed_db):  # pylint: disable=redefined-outer-name,unused-argument
+    return Org.objects.create(name="Test Org", slug="test-org")
+
+
+def _orguser(org, email, role):
+    user = User.objects.create(username=email, email=email)
+    return OrgUser.objects.create(user=user, org=org, new_role=Role.objects.get(slug=role))
+
+
+@pytest.fixture
+def people(org):  # pylint: disable=redefined-outer-name
+    return {
+        "admin": _orguser(org, "admin@test.com", "admin"),
+        "member1": _orguser(org, "member1@test.com", "member"),
+        "member2": _orguser(org, "member2@test.com", "member"),
+    }
+
+
+def test_parse_blocks_file_without_email_column():
+    with pytest.raises(AccessListBlockedError) as err:
+        svc.parse_csv(b"name,district\nx,Pune\n")
+    assert err.value.errors[0]["message"] == "The file has no 'email' column"
+
+
+def test_review_cleans_values_and_reports_checks(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    content = (
+        b"Email,District,Taluka\n"
+        b"MEMBER1@test.com,pune; NASHIK,haveli\n"
+        b"invited@test.com,Pnue,\n"
+        b"lead@test.com,*,*\n"
+        b"admin@test.com,Pune,Haveli\n"
+    )
+    scope_columns, rows = svc.parse_csv(content)
+    with patch.object(svc, "_distinct_values", fake_distinct):
+        cleaned, result = svc.review(org, scope_columns, rows, FakeClient())
+
+    assert scope_columns == ["district", "taluka"]
+    # data's spelling is stored; member1 is linked to their orguser
+    email, orguser, values = cleaned[0]
+    assert orguser == people["member1"]
+    assert values == {"district": ["Pune", "Nashik"], "taluka": ["Haveli"]}
+
+    checks = {w["kind"]: w for w in result["warnings"] + result["info"]}
+    # admins and analysts see everything, so their row has no effect
+    assert checks["admins_on_sheet"]["items"] == ["admin@test.com"]
+    assert checks["members_not_on_sheet"]["items"] == ["member2@test.com"]
+    assert checks["will_be_invited"]["items"] == ["invited@test.com", "lead@test.com"]
+    assert checks["values_not_found"]["items"][0]["did_you_mean"] == "Pune"
+    assert checks["blank_cells"]["items"] == [{"email": "invited@test.com", "column": "taluka"}]
+    assert checks["tables_missing_column"]["items"] == [
+        {"column": "taluka", "tables": ["prod.dams"]}
+    ]
+    assert checks["sees_everything"]["items"] == ["lead@test.com"]
+    # emails are lowercased and trimmed without being flagged
+    assert "cleaned_emails" not in checks
+    assert result["tables"] == {"prod.dams": ["district"], "prod.visits": ["district", "taluka"]}
+    assert result["counts"]["members_scoped"] == 1
+
+
+def test_review_blocks_column_in_no_table(org):  # pylint: disable=redefined-outer-name
+    scope_columns, rows = svc.parse_csv(b"email,ngo\na@test.com,x\n")
+    with pytest.raises(AccessListBlockedError) as err:
+        svc.review(org, scope_columns, rows, FakeClient())
+    assert err.value.errors == [{"message": "Column 'ngo' is not in any table"}]
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+def test_upload_save_discard(org, people):  # pylint: disable=redefined-outer-name
+    admin = people["admin"]
+    content = b"email,district\nmember1@test.com,Pune\n"
+
+    # nothing saved yet: placeholder columns for the admin to rename
+    assert svc.build_template(org).splitlines() == [
+        "email,column1,column2",
+        "member1@test.com,,",
+        "member2@test.com,,",
+    ]
+
+    first = svc.upload_draft(admin, "list_v1.csv", content)
+    with pytest.raises(DraftExistsError):
+        svc.upload_draft(admin, "other.csv", content)
+
+    svc.save_draft(admin, first.id)
+    assert OrgRlsSheet.objects.get(id=first.id).status == "live"
+
+    second = svc.upload_draft(admin, "list_v2.csv", content)
+    svc.discard_draft(admin, second.id)
+    status = svc.get_status(org)
+    assert status["draft"] is None
+    assert status["live"]["file_name"] == "list_v1.csv"
+    assert status["live"]["rows"][0]["scope_values"] == {"district": ["Pune"]}
+
+    template = svc.build_template(org)
+    assert template.splitlines() == [
+        "email,district",
+        "member1@test.com,Pune",
+        "member2@test.com,",
+    ]
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+@patch("ddpui.core.orguserfunctions.user_notifications")
+def test_save_invites_people_not_in_org(
+    _notifications, org, people
+):  # pylint: disable=redefined-outer-name
+    admin = people["admin"]
+    other_org = Org.objects.create(name="Other Org", slug="other-org")
+    _orguser(other_org, "existing@test.com", "member")
+    Invitation.objects.create(
+        invited_email="pending@test.com",
+        invited_by=admin,
+        invited_in_org=org,
+        invited_on=timezone.now(),
+        invite_code="code-1",
+        invited_new_role=Role.objects.get(slug="member"),
+    )
+    content = (
+        b"email,district\n"
+        b"member1@test.com,Pune\n"
+        b"new@test.com,Pune\n"
+        b"existing@test.com,Nashik\n"
+        b"pending@test.com,Pune\n"
+    )
+
+    draft = svc.upload_draft(admin, "list.csv", content)
+    invited = svc.save_draft(admin, draft.id)
+
+    # pending invite is skipped so it isn't emailed again
+    assert invited == ["existing@test.com", "new@test.com"]
+    assert Invitation.objects.filter(invited_email="new@test.com", invited_in_org=org).exists()
+    # an existing Dalgo user joins at once and their row is linked
+    existing = OrgUser.objects.get(org=org, user__email="existing@test.com")
+    assert existing.new_role.slug == "member"
+    assert OrgRls.objects.get(sheet=draft, orguser=existing).email is None
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+def test_member_list_statuses(org, people):  # pylint: disable=redefined-outer-name
+    content = (
+        b"email,district,taluka\n"
+        b"member1@test.com,Pune,\n"
+        b"lead@test.com,*,*\n"
+        b"invited@test.com,Pune,Haveli\n"
+    )
+    draft = svc.upload_draft(people["admin"], "list.csv", content)
+
+    statuses = {p["email"]: p["status"] for p in svc.member_list(org, draft.id)}
+
+    assert statuses == {
+        "member1@test.com": "nothing",
+        "member2@test.com": "not_on_list",
+        "lead@test.com": "everything",
+        "invited@test.com": "partial",
+    }
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+def test_replace_keeps_draft_when_new_file_is_blocked(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    admin = people["admin"]
+    first = svc.upload_draft(admin, "list_v1.csv", b"email,district\nmember1@test.com,Pune\n")
+
+    with pytest.raises(AccessListBlockedError):
+        svc.upload_draft(admin, "bad.csv", b"email,ngo\nmember1@test.com,x\n", first.id)
+    assert svc.get_status(org)["draft"]["file_name"] == "list_v1.csv"
+
+    second = svc.upload_draft(
+        admin, "list_v2.csv", b"email,district\nmember1@test.com,Pune\n", first.id
+    )
+    assert svc.get_status(org)["draft"]["upload_id"] == second.id
+    assert not OrgRlsSheet.objects.filter(id=first.id).exists()
+
+    # a draft that was already replaced can't be replaced again
+    with pytest.raises(DraftNotCurrentError):
+        svc.upload_draft(admin, "list_v3.csv", b"email,district\nmember1@test.com,Pune\n", first.id)
+
+
+def test_upload_refuses_non_csv_file(org, people):  # pylint: disable=redefined-outer-name
+    with pytest.raises(AccessListBlockedError) as err:
+        svc.upload_draft(people["admin"], "access.xlsx", b"email,district\na@test.com,Pune\n")
+    assert err.value.errors[0]["message"].startswith("Only .csv files can be uploaded")
+    assert not OrgRlsSheet.objects.filter(org=org).exists()
