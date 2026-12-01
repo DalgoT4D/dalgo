@@ -7,7 +7,7 @@ import { DashboardNativeView } from '@/components/dashboard/dashboard-native-vie
 import { IndividualDashboardView } from '@/components/dashboard/individual-dashboard-view';
 import { NoAccess } from '@/components/no-access';
 import { Skeleton } from '@/components/ui/skeleton';
-import { PERMISSIONS, useRbac } from '@/lib/rbac';
+import { PERMISSIONS, ROLES, useRbac } from '@/lib/rbac';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft, Lock } from 'lucide-react';
 import { trackEvent } from '@/lib/analytics';
@@ -19,7 +19,7 @@ export default function DashboardViewPage() {
   const dashboardId = params.id as string;
 
   // Get user permissions
-  const { hasPermission } = useRbac();
+  const { hasPermission, hasRole } = useRbac();
   const canViewDashboard = hasPermission(PERMISSIONS.CAN_VIEW_DASHBOARDS);
 
   // Fetch dashboard to determine type — don't start the request without view permission
@@ -86,7 +86,13 @@ export default function DashboardViewPage() {
   }
 
   if (noAccessOnNative) {
-    return <NoAccess rtype="dashboard" resourceId={parseInt(dashboardId)} />;
+    return (
+      <NoAccess
+        rtype="dashboard"
+        resourceId={parseInt(dashboardId)}
+        canRequestEdit={!hasRole(ROLES.MEMBER)}
+      />
+    );
   }
 
   // Render appropriate view based on dashboard type

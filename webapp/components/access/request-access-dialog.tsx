@@ -13,7 +13,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { createAccessRequest } from '@/hooks/api/useAccess';
-import { ROLES, useRbac } from '@/lib/rbac';
 
 interface RequestAccessDialogProps {
   rtype: string;
@@ -25,6 +24,8 @@ interface RequestAccessDialogProps {
    *  `defaultLevel`. Used by the Request-Edit pill, where the choice is fixed
    *  (they already have View; the only meaningful request is Edit). */
   lockLevel?: boolean;
+  /** False for Members, who are view-only and can only ask for View. */
+  canRequestEdit?: boolean;
   isOpen: boolean;
   onClose: () => void;
   /** Fires after a successful POST /request-access. Parents can use this to
@@ -37,6 +38,7 @@ export function RequestAccessDialog({
   resourceId,
   defaultLevel = 'view',
   lockLevel = false,
+  canRequestEdit = true,
   isOpen,
   onClose,
   onSubmitted,
@@ -44,9 +46,6 @@ export function RequestAccessDialog({
   const [level, setLevel] = useState<'view' | 'edit'>(defaultLevel);
   const [note, setNote] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const { hasRole } = useRbac();
-  // Members are view-only, so they can only ask for View
-  const canRequestEdit = !hasRole(ROLES.MEMBER);
 
   const handleSubmit = async () => {
     setIsSending(true);
