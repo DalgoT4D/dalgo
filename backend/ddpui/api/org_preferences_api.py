@@ -13,13 +13,14 @@ from ddpui.schemas.org_preferences_schema import (
     UpdateLLMOptinSchema,
     UpdateDiscordNotificationsSchema,
     UpdateAutoAcceptSchemaChangesSchema,
+    UpdateRowAccessSchema,
 )
 from ddpui.core.notifications.notifications_functions import create_notification
 from ddpui.schemas.notifications_api_schemas import NotificationDataSchema
 from django.db import transaction
 from ddpui.auth import has_permission
 from ddpui.models.org_user import OrgUser
-from ddpui.models.resource_share import LEVEL_RANK
+from ddpui.models.resource_share import LEVEL_RANK, AccessLevel
 from ddpui.ddpairbyte import airbyte_service
 from ddpui.ddpprefect import (
     prefect_service,
@@ -143,11 +144,12 @@ def update_access_defaults(request, payload: UpdateAccessDefaultsSchema):
     if org_preferences is None:
         org_preferences = OrgPreferences.objects.create(org=org)
 
-    if LEVEL_RANK[payload.default_member_level] > LEVEL_RANK[payload.default_analyst_level]:
-        raise HttpError(400, "member floor cannot exceed analyst floor")
+    # Members are always view-only; any member level in the request is ignored
+    if LEVEL_RANK[AccessLevel.VIEW] > LEVEL_RANK[payload.default_analyst_level]:
+        raise HttpError(400, "analyst floor cannot be below the member floor (view)")
 
     org_preferences.default_analyst_level = payload.default_analyst_level
-    org_preferences.default_member_level = payload.default_member_level
+    org_preferences.default_member_level = AccessLevel.VIEW
     org_preferences.allow_public_sharing = payload.allow_public_sharing
     org_preferences.save()
 
@@ -169,6 +171,19 @@ def update_auto_accept_schema_changes(request, payload: UpdateAutoAcceptSchemaCh
         payload.auto_accept_non_breaking_schema_changes
     )
     org_preferences.save()
+
+    return {"success": True, "res": org_preferences.to_json()}
+
+
+@orgpreference_router.put("/row-access")
+@has_permission(["can_manage_row_access"])
+def update_row_access(request, payload: UpdateRowAccessSchema):
+    """Turns row access on or off; the saved access list and any draft are kept."""
+    orguser: OrgUser = request.orguser
+
+    org_preferences, _ = OrgPreferences.objects.get_or_create(org=orguser.org)
+    org_preferences.row_access_enabled = payload.enabled
+    org_preferences.save(update_fields=["row_access_enabled"])
 
     return {"success": True, "res": org_preferences.to_json()}
 

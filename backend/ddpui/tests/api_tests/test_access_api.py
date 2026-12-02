@@ -170,20 +170,6 @@ def test_admin_can_transfer_ownership_even_when_not_owner(dashboard, admin, othe
     assert dashboard.created_by_id == other_analyst.id
 
 
-def test_owner_can_transfer_to_member_with_direct_edit_share(org, dashboard, owner_analyst, member):
-    """Member (floor=View) with a direct Edit share qualifies (spec line 271)."""
-    _grant(org, dashboard, member, AccessLevel.EDIT)
-    request = mock_request(owner_analyst)
-    transfer_resource_ownership(
-        request,
-        "dashboard",
-        str(dashboard.id),
-        TransferOwnershipPayload(to_orguser_id=member.id),
-    )
-    dashboard.refresh_from_db()
-    assert dashboard.created_by_id == member.id
-
-
 # ---------------------------------------------------------------------------
 # Transfer ownership — guardrails
 # ---------------------------------------------------------------------------
@@ -319,16 +305,6 @@ def test_candidates_returns_all_org_users_with_access_levels(
     assert by_id[other_analyst.id].access_level == AccessLevel.EDIT
     # Member has no share and floor=View → View
     assert by_id[member.id].access_level == AccessLevel.VIEW
-
-
-def test_candidates_direct_edit_share_promotes_member(org, dashboard, owner_analyst, member):
-    """A Member with a direct Edit share should show as Edit in candidates
-    (making them a valid transfer target — spec line 271)."""
-    _grant(org, dashboard, member, AccessLevel.EDIT)
-    request = mock_request(owner_analyst)
-    result = list_transfer_candidates(request, "dashboard", str(dashboard.id))
-    member_row = next(c for c in result if c.orguser_id == member.id)
-    assert member_row.access_level == AccessLevel.EDIT
 
 
 def test_candidates_private_resource_bypasses_floor(org, dashboard, owner_analyst, other_analyst):
@@ -535,12 +511,12 @@ def test_grants_includes_general_access_state(dashboard, owner_analyst):
 # ---------------------------------------------------------------------------
 
 
-def test_add_user_grant_creates_share_row(dashboard, owner_analyst, member):
+def test_add_user_grant_creates_share_row(dashboard, owner_analyst, no_access_analyst):
     """Adding a user principal at Edit creates a ResourceShare row."""
     payload = AddGrantsPayload(
         principals=[
             PrincipalGrantPayload(
-                principal_type="user", principal_id=member.id, access_level="edit"
+                principal_type="user", principal_id=no_access_analyst.id, access_level="edit"
             )
         ]
     )
@@ -550,7 +526,7 @@ def test_add_user_grant_creates_share_row(dashboard, owner_analyst, member):
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(dashboard.id),
         principal_type=ResourceSharePrincipalType.USER,
-        principal_id=member.id,
+        principal_id=no_access_analyst.id,
     ).first()
     assert row is not None
     assert row.access_level == AccessLevel.EDIT
@@ -593,8 +569,8 @@ def test_view_holder_cannot_add_grants(dashboard, member, owner_analyst):
 # ---------------------------------------------------------------------------
 
 
-def test_update_grant_changes_access_level(org, dashboard, owner_analyst, member):
-    row = _grant(org, dashboard, member, AccessLevel.VIEW)
+def test_update_grant_changes_access_level(org, dashboard, owner_analyst, no_access_analyst):
+    row = _grant(org, dashboard, no_access_analyst, AccessLevel.VIEW)
     update_resource_grant(
         mock_request(owner_analyst),
         "dashboard",
@@ -604,6 +580,34 @@ def test_update_grant_changes_access_level(org, dashboard, owner_analyst, member
     )
     row.refresh_from_db()
     assert row.access_level == AccessLevel.EDIT
+
+
+def test_edit_share_to_member_is_refused(dashboard, owner_analyst, member):
+    """Members are view-only, so an Edit share to one is refused."""
+    payload = AddGrantsPayload(
+        principals=[
+            PrincipalGrantPayload(
+                principal_type="user", principal_id=member.id, access_level="edit"
+            )
+        ]
+    )
+    with pytest.raises(HttpError) as exc:
+        add_resource_grants(mock_request(owner_analyst), "dashboard", str(dashboard.id), payload)
+    assert exc.value.status_code == 400
+
+
+def test_changing_member_share_to_edit_is_refused(org, dashboard, owner_analyst, member):
+    """A Member's View share can't be raised to Edit."""
+    row = _grant(org, dashboard, member, AccessLevel.VIEW)
+    with pytest.raises(HttpError) as exc:
+        update_resource_grant(
+            mock_request(owner_analyst),
+            "dashboard",
+            str(dashboard.id),
+            row.id,
+            UpdateGrantPayload(access_level="edit"),
+        )
+    assert exc.value.status_code == 400
 
 
 def test_view_holder_cannot_update_grant(org, dashboard, member):
@@ -718,24 +722,24 @@ def _share_dashboard(caller, dashboard, target, level="edit"):
 # ---- Materialization --------------------------------------------
 
 
-def test_dashboard_share_materializes_cascade_rows(org, owner_analyst, member):
+def test_dashboard_share_materializes_cascade_rows(org, owner_analyst, no_access_analyst):
     """Sharing a dashboard creates cascade rows for its inner chart + KPI."""
     chart = _chart(org, owner_analyst)
     kpi = _kpi(org, owner_analyst)
     metric = kpi.metric
     try:
         d = _dashboard_with_inner(org, owner_analyst, chart.id, kpi.id)
-        _share_dashboard(owner_analyst, d, member, "edit")
+        _share_dashboard(owner_analyst, d, no_access_analyst, "edit")
 
         child_chart = ResourceShare.objects.filter(
             resource_type=ResourceType.CHART,
             resource_id=str(chart.id),
-            principal_id=member.id,
+            principal_id=no_access_analyst.id,
         ).first()
         child_kpi = ResourceShare.objects.filter(
             resource_type=ResourceType.KPI,
             resource_id=str(kpi.id),
-            principal_id=member.id,
+            principal_id=no_access_analyst.id,
         ).first()
         assert child_chart is not None and child_chart.parent_id is not None
         assert child_chart.access_level == AccessLevel.EDIT
@@ -745,15 +749,15 @@ def test_dashboard_share_materializes_cascade_rows(org, owner_analyst, member):
         metric.delete()
 
 
-def test_dashboard_share_level_update_propagates_to_children(org, owner_analyst, member):
+def test_dashboard_share_level_update_propagates_to_children(org, owner_analyst, no_access_analyst):
     """PATCH dashboard share level → all cascade children updated."""
     chart = _chart(org, owner_analyst)
     d = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d, member, "view")
+    _share_dashboard(owner_analyst, d, no_access_analyst, "view")
     parent = ResourceShare.objects.get(
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(d.id),
-        principal_id=member.id,
+        principal_id=no_access_analyst.id,
     )
     update_resource_grant(
         mock_request(owner_analyst),
@@ -765,27 +769,27 @@ def test_dashboard_share_level_update_propagates_to_children(org, owner_analyst,
     child = ResourceShare.objects.get(
         resource_type=ResourceType.CHART,
         resource_id=str(chart.id),
-        principal_id=member.id,
+        principal_id=no_access_analyst.id,
     )
     assert child.access_level == AccessLevel.EDIT
 
 
-def test_deleting_parent_share_deletes_cascade_children(org, owner_analyst, member):
+def test_deleting_parent_share_deletes_cascade_children(org, owner_analyst, no_access_analyst):
     """ON DELETE CASCADE on ``parent`` FK: removing the dashboard share
     removes all its cascade rows."""
     chart = _chart(org, owner_analyst)
     d = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d, member, "edit")
+    _share_dashboard(owner_analyst, d, no_access_analyst, "edit")
     parent = ResourceShare.objects.get(
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(d.id),
-        principal_id=member.id,
+        principal_id=no_access_analyst.id,
     )
     remove_resource_grant(mock_request(owner_analyst), "dashboard", str(d.id), parent.id)
     assert not ResourceShare.objects.filter(
         resource_type=ResourceType.CHART,
         resource_id=str(chart.id),
-        principal_id=member.id,
+        principal_id=no_access_analyst.id,
     ).exists()
 
 
@@ -863,12 +867,12 @@ def test_direct_grant_survives_when_chart_removed_from_dashboard(org, owner_anal
 # ---- Enforcement ---------------------------------
 
 
-def test_dashboard_edit_share_gives_edit_on_inner_chart(org, owner_analyst, member):
+def test_dashboard_edit_share_gives_edit_on_inner_chart(org, owner_analyst, no_access_analyst):
     """Cascade Edit → chart's effective access = Edit."""
     chart = _chart(org, owner_analyst)
     d = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d, member, "edit")
-    assert get_user_access(member, "chart", chart.id) == AccessLevel.EDIT
+    _share_dashboard(owner_analyst, d, no_access_analyst, "edit")
+    assert get_user_access(no_access_analyst, "chart", chart.id) == AccessLevel.EDIT
 
 
 def test_dashboard_view_share_gives_view_on_inner_chart(org, owner_analyst, member):
@@ -891,34 +895,49 @@ def test_no_access_floor_plus_cascade_visible(org, owner_analyst, member):
     assert get_user_access(member, "chart", chart.id) == AccessLevel.VIEW
 
 
-def test_deleting_dashboard_share_removes_chart_access(org, owner_analyst, member):
+def test_deleting_dashboard_share_removes_chart_access(org, owner_analyst, no_access_analyst):
     """After deleting the parent dashboard share, the chart is inaccessible
     (no floor, no direct grant)."""
-    OrgPreferences.objects.create(
-        org=org,
-        default_member_level=AccessLevel.NO_ACCESS,
-        default_analyst_level=AccessLevel.EDIT,
-    )
     chart = _chart(org, owner_analyst)
     d = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d, member, "edit")
+    _share_dashboard(owner_analyst, d, no_access_analyst, "edit")
     parent = ResourceShare.objects.get(
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(d.id),
-        principal_id=member.id,
+        principal_id=no_access_analyst.id,
     )
     remove_resource_grant(mock_request(owner_analyst), "dashboard", str(d.id), parent.id)
-    assert get_user_access(member, "chart", chart.id) == AccessLevel.NO_ACCESS
+    assert get_user_access(no_access_analyst, "chart", chart.id) == AccessLevel.NO_ACCESS
 
 
-def test_kpi_cascade_same_as_chart(org, owner_analyst, member):
+def test_member_creator_gets_view_only(org, member):
+    """A Member who created a chart can only view it."""
+    chart = _chart(org, member)
+    assert get_user_access(member, "chart", chart.id) == AccessLevel.VIEW
+
+
+def test_member_with_edit_share_gets_view_only(org, owner_analyst, member):
+    """An Edit share to a Member gives only View."""
+    chart = _chart(org, owner_analyst)
+    ResourceShare.objects.create(
+        org=org,
+        resource_type=ResourceType.CHART,
+        resource_id=str(chart.id),
+        principal_type=ResourceSharePrincipalType.USER,
+        principal_id=member.id,
+        access_level=AccessLevel.EDIT,
+    )
+    assert get_user_access(member, "chart", chart.id) == AccessLevel.VIEW
+
+
+def test_kpi_cascade_same_as_chart(org, owner_analyst, no_access_analyst):
     """KPI cascade rule is identical to chart cascade."""
     kpi = _kpi(org, owner_analyst)
     metric = kpi.metric
     try:
         d = _dashboard_with_inner(org, owner_analyst, kpi_id=kpi.id)
-        _share_dashboard(owner_analyst, d, member, "edit")
-        assert get_user_access(member, "kpi", kpi.id) == AccessLevel.EDIT
+        _share_dashboard(owner_analyst, d, no_access_analyst, "edit")
+        assert get_user_access(no_access_analyst, "kpi", kpi.id) == AccessLevel.EDIT
     finally:
         kpi.delete()
         metric.delete()
@@ -942,35 +961,30 @@ def test_cascade_only_row_shows_share_id_null_and_source(org, owner_analyst, mem
 # ---- Multi-dashboard (Story 4) ---------------------------------------------
 
 
-def test_chart_in_two_dashboards_effective_access_is_max(org, owner_analyst, member):
+def test_chart_in_two_dashboards_effective_access_is_max(org, owner_analyst, no_access_analyst):
     """Chart in Dashboard A (Edit) + Dashboard B (View) → effective Edit (max)."""
     chart = _chart(org, owner_analyst)
     d_a = _dashboard_with_inner(org, owner_analyst, chart.id)
     d_b = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d_a, member, "edit")
-    _share_dashboard(owner_analyst, d_b, member, "view")
-    assert get_user_access(member, "chart", chart.id) == AccessLevel.EDIT
+    _share_dashboard(owner_analyst, d_a, no_access_analyst, "edit")
+    _share_dashboard(owner_analyst, d_b, no_access_analyst, "view")
+    assert get_user_access(no_access_analyst, "chart", chart.id) == AccessLevel.EDIT
 
 
-def test_chart_in_two_dashboards_survives_one_share_deletion(org, owner_analyst, member):
+def test_chart_in_two_dashboards_survives_one_share_deletion(org, owner_analyst, no_access_analyst):
     """Delete Dashboard A's Edit share → chart still accessible via Dashboard B's View."""
-    OrgPreferences.objects.create(
-        org=org,
-        default_member_level=AccessLevel.NO_ACCESS,
-        default_analyst_level=AccessLevel.EDIT,
-    )
     chart = _chart(org, owner_analyst)
     d_a = _dashboard_with_inner(org, owner_analyst, chart.id)
     d_b = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d_a, member, "edit")
-    _share_dashboard(owner_analyst, d_b, member, "view")
+    _share_dashboard(owner_analyst, d_a, no_access_analyst, "edit")
+    _share_dashboard(owner_analyst, d_b, no_access_analyst, "view")
     parent_a = ResourceShare.objects.get(
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(d_a.id),
-        principal_id=member.id,
+        principal_id=no_access_analyst.id,
     )
     remove_resource_grant(mock_request(owner_analyst), "dashboard", str(d_a.id), parent_a.id)
-    assert get_user_access(member, "chart", chart.id) == AccessLevel.VIEW
+    assert get_user_access(no_access_analyst, "chart", chart.id) == AccessLevel.VIEW
 
 
 # ---- Cascade rows are read-only --------------------------------------
@@ -1134,7 +1148,7 @@ def test_group_delete_removes_group_share_rows(org, owner_analyst, member):
     d.delete()
 
 
-def test_group_member_removed_loses_group_access(org, owner_analyst, member):
+def test_group_member_removed_loses_group_access(org, owner_analyst, other_analyst):
     """Spec: removing a user from a group revokes their group-derived access
     on the next call to ``get_user_access``."""
     from ddpui.models.org_user import OrgUserGroup, OrgUserGroupMember
@@ -1148,7 +1162,7 @@ def test_group_member_removed_loses_group_access(org, owner_analyst, member):
     )
     d = Dashboard.objects.create(title="D-for-group-member", org=org, created_by=owner_analyst)
     group = OrgUserGroup.objects.create(org=org, name="Team", created_by=owner_analyst)
-    membership = OrgUserGroupMember.objects.create(group=group, orguser=member)
+    membership = OrgUserGroupMember.objects.create(group=group, orguser=other_analyst)
     ResourceShare.objects.create(
         org=org,
         resource_type=ResourceType.DASHBOARD,
@@ -1158,20 +1172,34 @@ def test_group_member_removed_loses_group_access(org, owner_analyst, member):
         access_level=AccessLevel.EDIT,
     )
     # sanity: access derived from group
-    assert get_user_access(member, "dashboard", d.id) == AccessLevel.EDIT
+    assert get_user_access(other_analyst, "dashboard", d.id) == AccessLevel.EDIT
 
     remove_user_group_member(
         mock_request(owner_analyst), group_id=group.id, member_id=membership.id
     )
 
     # After removal, no group access + floor is no-access → no_access
-    assert get_user_access(member, "dashboard", d.id) == AccessLevel.NO_ACCESS
+    assert get_user_access(other_analyst, "dashboard", d.id) == AccessLevel.NO_ACCESS
     d.delete()
 
 
 # ---------------------------------------------------------------------------
 # Story 9: Request access — spec test-spec.md §"Story 9"
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def no_access_analyst(org, seed_db):
+    """An Analyst with No-Access floor, so any access must come from a share."""
+    OrgPreferences.objects.filter(org=org).delete()
+    OrgPreferences.objects.create(
+        org=org,
+        default_member_level=AccessLevel.VIEW,
+        default_analyst_level=AccessLevel.NO_ACCESS,
+    )
+    ou = _make_user("noaccessanalyst@t.com", org, ANALYST_ROLE)
+    yield ou
+    ou.user.delete()
 
 
 @pytest.fixture
@@ -1203,16 +1231,29 @@ def test_no_access_user_can_request_view(dashboard, no_access_member):
     assert result.status == AccessRequestStatus.PENDING
 
 
-def test_view_holder_can_request_edit_upgrade(dashboard, member):
-    """View-holder (floor=view) can request an Edit upgrade → 201."""
+def test_view_holder_can_request_edit_upgrade(org, dashboard, no_access_analyst):
+    """View-holder can request an Edit upgrade → 201."""
+    _grant(org, dashboard, no_access_analyst, AccessLevel.VIEW)
     result = create_access_request(
-        mock_request(member),
+        mock_request(no_access_analyst),
         "dashboard",
         str(dashboard.id),
         RequestAccessPayload(requested_level="edit"),
     )
     assert result.requested_level == "edit"
     assert result.status == AccessRequestStatus.PENDING
+
+
+def test_member_cannot_request_edit(dashboard, member):
+    """Members are view-only, so they can't request Edit."""
+    with pytest.raises(HttpError) as exc:
+        create_access_request(
+            mock_request(member),
+            "dashboard",
+            str(dashboard.id),
+            RequestAccessPayload(requested_level="edit"),
+        )
+    assert exc.value.status_code == 400
 
 
 def test_edit_holder_cannot_request_lower_or_equal(dashboard, other_analyst):
@@ -1239,17 +1280,17 @@ def test_view_holder_requesting_view_rejected(dashboard, member):
     assert exc.value.status_code == 409
 
 
-def test_duplicate_pending_request_rejected(dashboard, no_access_member):
+def test_duplicate_pending_request_rejected(dashboard, no_access_analyst):
     """A second pending request for the same resource + user is rejected (409)."""
     create_access_request(
-        mock_request(no_access_member),
+        mock_request(no_access_analyst),
         "dashboard",
         str(dashboard.id),
         RequestAccessPayload(requested_level="view"),
     )
     with pytest.raises(HttpError) as exc:
         create_access_request(
-            mock_request(no_access_member),
+            mock_request(no_access_analyst),
             "dashboard",
             str(dashboard.id),
             RequestAccessPayload(requested_level="edit"),
@@ -1300,10 +1341,10 @@ def test_empty_list_when_no_pending(dashboard, owner_analyst):
 # ---- Respond --------------------------------------------------------------
 
 
-def test_approve_creates_grant(dashboard, owner_analyst, no_access_member):
+def test_approve_creates_grant(dashboard, owner_analyst, no_access_analyst):
     """Approve → direct share row created at requested level; request marked approved."""
     req = create_access_request(
-        mock_request(no_access_member),
+        mock_request(no_access_analyst),
         "dashboard",
         str(dashboard.id),
         RequestAccessPayload(requested_level="edit"),
@@ -1319,7 +1360,7 @@ def test_approve_creates_grant(dashboard, owner_analyst, no_access_member):
         org=dashboard.org,
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(dashboard.id),
-        principal_id=no_access_member.id,
+        principal_id=no_access_analyst.id,
     ).first()
     assert share is not None
     assert share.access_level == AccessLevel.EDIT
@@ -1327,10 +1368,10 @@ def test_approve_creates_grant(dashboard, owner_analyst, no_access_member):
     assert updated.status == AccessRequestStatus.APPROVED
 
 
-def test_approve_can_downgrade_to_view(dashboard, owner_analyst, no_access_member):
+def test_approve_can_downgrade_to_view(dashboard, owner_analyst, no_access_analyst):
     """Owner can approve at a lower level than requested."""
     req = create_access_request(
-        mock_request(no_access_member),
+        mock_request(no_access_analyst),
         "dashboard",
         str(dashboard.id),
         RequestAccessPayload(requested_level="edit"),
@@ -1343,7 +1384,7 @@ def test_approve_can_downgrade_to_view(dashboard, owner_analyst, no_access_membe
         RespondToRequestPayload(decision="approved", granted_level="view"),
     )
     share = ResourceShare.objects.get(
-        principal_id=no_access_member.id, resource_id=str(dashboard.id)
+        principal_id=no_access_analyst.id, resource_id=str(dashboard.id)
     )
     assert share.access_level == AccessLevel.VIEW
 
@@ -1428,13 +1469,13 @@ def test_respond_to_already_decided_request(dashboard, owner_analyst, no_access_
 
 
 def test_approve_upgrade_merges_into_existing_direct_share(
-    org, dashboard, owner_analyst, no_access_member
+    org, dashboard, owner_analyst, no_access_analyst
 ):
     """View-holder with an existing direct share → approve Edit upgrade →
     the same row is bumped to Edit; no duplicate row is created."""
-    existing = _grant(org, dashboard, no_access_member, AccessLevel.VIEW)
+    existing = _grant(org, dashboard, no_access_analyst, AccessLevel.VIEW)
     req = create_access_request(
-        mock_request(no_access_member),
+        mock_request(no_access_analyst),
         "dashboard",
         str(dashboard.id),
         RequestAccessPayload(requested_level="edit"),
@@ -1452,7 +1493,7 @@ def test_approve_upgrade_merges_into_existing_direct_share(
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(dashboard.id),
         principal_type=ResourceSharePrincipalType.USER,
-        principal_id=no_access_member.id,
+        principal_id=no_access_analyst.id,
         parent__isnull=True,
     )
     assert direct_rows.count() == 1
@@ -1462,14 +1503,14 @@ def test_approve_upgrade_merges_into_existing_direct_share(
 
 
 def test_approve_upgrade_via_group_creates_new_direct_row(
-    org, dashboard, owner_analyst, no_access_member
+    org, dashboard, owner_analyst, no_access_analyst
 ):
     """View came from a group grant only (no direct row) → approve Edit →
     new direct Edit row for the user; group grant is untouched."""
     from ddpui.models.org_user import OrgUserGroup, OrgUserGroupMember
 
     group = OrgUserGroup.objects.create(org=org, name="Group", created_by=owner_analyst)
-    OrgUserGroupMember.objects.create(group=group, orguser=no_access_member)
+    OrgUserGroupMember.objects.create(group=group, orguser=no_access_analyst)
     group_share = ResourceShare.objects.create(
         org=org,
         resource_type=ResourceType.DASHBOARD,
@@ -1480,7 +1521,7 @@ def test_approve_upgrade_via_group_creates_new_direct_row(
     )
 
     req = create_access_request(
-        mock_request(no_access_member),
+        mock_request(no_access_analyst),
         "dashboard",
         str(dashboard.id),
         RequestAccessPayload(requested_level="edit"),
@@ -1499,7 +1540,7 @@ def test_approve_upgrade_via_group_creates_new_direct_row(
         resource_type=ResourceType.DASHBOARD,
         resource_id=str(dashboard.id),
         principal_type=ResourceSharePrincipalType.USER,
-        principal_id=no_access_member.id,
+        principal_id=no_access_analyst.id,
         parent__isnull=True,
     )
     assert direct_row.access_level == AccessLevel.EDIT
@@ -1737,9 +1778,11 @@ def test_group_grant_notifies_every_current_member(
         assert no_access_member.id in recipients
 
 
-def test_view_to_edit_upgrade_fires_upgrade_notification(org, dashboard, owner_analyst, member):
+def test_view_to_edit_upgrade_fires_upgrade_notification(
+    org, dashboard, owner_analyst, no_access_analyst
+):
     """Pre-existing direct View → re-share at Edit → 'upgraded' notification."""
-    _grant(org, dashboard, member, AccessLevel.VIEW)
+    _grant(org, dashboard, no_access_analyst, AccessLevel.VIEW)
     with _patch_notification() as mock_notify:
         add_resource_grants(
             mock_request(owner_analyst),
@@ -1749,7 +1792,7 @@ def test_view_to_edit_upgrade_fires_upgrade_notification(org, dashboard, owner_a
                 principals=[
                     PrincipalGrantPayload(
                         principal_type="user",
-                        principal_id=member.id,
+                        principal_id=no_access_analyst.id,
                         access_level="edit",
                     )
                 ],
@@ -1757,7 +1800,7 @@ def test_view_to_edit_upgrade_fires_upgrade_notification(org, dashboard, owner_a
         )
         assert mock_notify.called
         payload = mock_notify.call_args[0][0]
-        assert list(payload.recipients) == [member.id]
+        assert list(payload.recipients) == [no_access_analyst.id]
         assert "upgraded" in payload.message.lower()
 
 
@@ -1936,9 +1979,11 @@ def test_sender_not_own_share_notification_recipient(org, dashboard, owner_analy
         assert member.id in payload.recipients
 
 
-def test_row_update_view_to_edit_fires_upgrade_notification(org, dashboard, owner_analyst, member):
+def test_row_update_view_to_edit_fires_upgrade_notification(
+    org, dashboard, owner_analyst, no_access_analyst
+):
     """PATCH /grants/{share_id} that raises the level → 'upgraded' notification."""
-    row = _grant(org, dashboard, member, AccessLevel.VIEW)
+    row = _grant(org, dashboard, no_access_analyst, AccessLevel.VIEW)
     with _patch_notification() as mock_notify:
         update_resource_grant(
             mock_request(owner_analyst),
@@ -1949,7 +1994,7 @@ def test_row_update_view_to_edit_fires_upgrade_notification(org, dashboard, owne
         )
         assert mock_notify.called
         payload = mock_notify.call_args[0][0]
-        assert member.id in payload.recipients
+        assert no_access_analyst.id in payload.recipients
         assert "upgraded" in payload.message.lower()
         assert "edit" in payload.message.lower()
 
@@ -2052,10 +2097,10 @@ def test_private_plus_edit_floor_no_access(private_dashboard, other_analyst):
     )
 
 
-def test_private_plus_direct_edit_grant_gives_edit(org, private_dashboard, member):
+def test_private_plus_direct_edit_grant_gives_edit(org, private_dashboard, no_access_analyst):
     """Private + explicit user grant → grant applies (Edit)."""
-    _grant(org, private_dashboard, member, AccessLevel.EDIT)
-    assert get_user_access(member, "dashboard", private_dashboard.id) == AccessLevel.EDIT
+    _grant(org, private_dashboard, no_access_analyst, AccessLevel.EDIT)
+    assert get_user_access(no_access_analyst, "dashboard", private_dashboard.id) == AccessLevel.EDIT
 
 
 def test_private_plus_direct_view_grant_gives_view(org, private_dashboard, member):
@@ -2064,15 +2109,15 @@ def test_private_plus_direct_view_grant_gives_view(org, private_dashboard, membe
     assert get_user_access(member, "dashboard", private_dashboard.id) == AccessLevel.VIEW
 
 
-def test_private_plus_cascade_edit_grant_gives_edit(org, owner_analyst, member):
+def test_private_plus_cascade_edit_grant_gives_edit(org, owner_analyst, no_access_analyst):
     """Private inner chart + parent dashboard shared at Edit → cascade Edit
     survives the private toggle on the child chart."""
     chart = _chart(org, owner_analyst)
     chart.is_private = True
     chart.save(update_fields=["is_private"])
     d = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d, member, "edit")
-    assert get_user_access(member, "chart", chart.id) == AccessLevel.EDIT
+    _share_dashboard(owner_analyst, d, no_access_analyst, "edit")
+    assert get_user_access(no_access_analyst, "chart", chart.id) == AccessLevel.EDIT
 
 
 def test_private_plus_owner_edit(private_dashboard, owner_analyst):
@@ -2173,12 +2218,6 @@ def test_valid_member_view_analyst_edit(org, admin):
     assert result["success"] is True
 
 
-def test_valid_both_no_access(org, admin):
-    """Both No Access is valid — equal floors allowed."""
-    result = _set_floors(admin, "no_access", "no_access")
-    assert result["success"] is True
-
-
 def test_valid_both_view(org, admin):
     result = _set_floors(admin, "view", "view")
     assert result["success"] is True
@@ -2189,16 +2228,16 @@ def test_valid_both_edit(org, admin):
     assert result["success"] is True
 
 
+def test_member_floor_is_always_view(org, admin):
+    """The Member floor is saved as View whatever the request sends."""
+    _set_floors(admin, "edit", "edit")
+    assert OrgPreferences.objects.get(org=org).default_member_level == AccessLevel.VIEW
+
+
 def test_invalid_member_view_analyst_no_access(org, admin):
     """Member=View > Analyst=No Access → 400 (member cannot exceed analyst)."""
     with pytest.raises(HttpError) as exc:
         _set_floors(admin, "no_access", "view")
-    assert exc.value.status_code == 400
-
-
-def test_invalid_member_edit_analyst_view(org, admin):
-    with pytest.raises(HttpError) as exc:
-        _set_floors(admin, "view", "edit")
     assert exc.value.status_code == 400
 
 
@@ -2328,14 +2367,14 @@ def test_cascade_edit_does_not_confer_delete(org, owner_analyst, other_analyst):
     assert "owner or an admin" in str(exc.value).lower()
 
 
-def test_cascade_edit_confers_reshare_rights(org, owner_analyst, no_access_member, member):
+def test_cascade_edit_confers_reshare_rights(org, owner_analyst, no_access_analyst, member):
     """Spec: derived Edit (cascade only) still allows sharing to others."""
     chart = _chart(org, owner_analyst)
     d = _dashboard_with_inner(org, owner_analyst, chart.id)
-    _share_dashboard(owner_analyst, d, no_access_member, "edit")
-    # no_access_member has cascade-Edit — should be able to share the chart.
+    _share_dashboard(owner_analyst, d, no_access_analyst, "edit")
+    # no_access_analyst has cascade-Edit — should be able to share the chart.
     add_resource_grants(
-        mock_request(no_access_member),
+        mock_request(no_access_analyst),
         "chart",
         str(chart.id),
         AddGrantsPayload(
@@ -2454,38 +2493,38 @@ def _group_share(org, resource_type, resource_id, group, level):
 # ---- Grant behavior ------------------------------------------------------
 
 
-def test_user_in_group_edit_grant_no_access_floor_gets_edit(org, owner_analyst, no_access_member):
+def test_user_in_group_edit_grant_no_access_floor_gets_edit(org, owner_analyst, no_access_analyst):
     """Group grant + no-access floor → member gets group's Edit level."""
     group = _group(org, owner_analyst)
-    OrgUserGroupMember.objects.create(group=group, orguser=no_access_member)
+    OrgUserGroupMember.objects.create(group=group, orguser=no_access_analyst)
     d = Dashboard.objects.create(title="D-B05", org=org, created_by=owner_analyst)
     try:
         _group_share(org, ResourceType.DASHBOARD, d.id, group, AccessLevel.EDIT)
-        assert get_user_access(no_access_member, "dashboard", d.id) == AccessLevel.EDIT
+        assert get_user_access(no_access_analyst, "dashboard", d.id) == AccessLevel.EDIT
     finally:
         d.delete()
 
 
-def test_user_in_two_groups_gets_max_level(org, owner_analyst, no_access_member):
+def test_user_in_two_groups_gets_max_level(org, owner_analyst, no_access_analyst):
     """User in Group A (Edit) and Group B (View) on same resource → max = Edit."""
     g_edit = _group(org, owner_analyst, "GE")
     g_view = _group(org, owner_analyst, "GV")
-    OrgUserGroupMember.objects.create(group=g_edit, orguser=no_access_member)
-    OrgUserGroupMember.objects.create(group=g_view, orguser=no_access_member)
+    OrgUserGroupMember.objects.create(group=g_edit, orguser=no_access_analyst)
+    OrgUserGroupMember.objects.create(group=g_view, orguser=no_access_analyst)
     d = Dashboard.objects.create(title="D-B06", org=org, created_by=owner_analyst)
     try:
         _group_share(org, ResourceType.DASHBOARD, d.id, g_edit, AccessLevel.EDIT)
         _group_share(org, ResourceType.DASHBOARD, d.id, g_view, AccessLevel.VIEW)
-        assert get_user_access(no_access_member, "dashboard", d.id) == AccessLevel.EDIT
+        assert get_user_access(no_access_analyst, "dashboard", d.id) == AccessLevel.EDIT
     finally:
         d.delete()
 
 
-def test_group_dashboard_share_cascades_to_members(org, owner_analyst, no_access_member):
+def test_group_dashboard_share_cascades_to_members(org, owner_analyst, no_access_analyst):
     """Group dashboard share → cascade child rows created for the group →
     group member gets chart access via that cascade row."""
     group = _group(org, owner_analyst)
-    OrgUserGroupMember.objects.create(group=group, orguser=no_access_member)
+    OrgUserGroupMember.objects.create(group=group, orguser=no_access_analyst)
     chart = _chart(org, owner_analyst)
     d = _dashboard_with_inner(org, owner_analyst, chart.id)
     add_resource_grants(
@@ -2500,7 +2539,7 @@ def test_group_dashboard_share_cascades_to_members(org, owner_analyst, no_access
             ]
         ),
     )
-    assert get_user_access(no_access_member, "chart", chart.id) == AccessLevel.EDIT
+    assert get_user_access(no_access_analyst, "chart", chart.id) == AccessLevel.EDIT
 
 
 def test_owner_adds_grant_for_group(org, owner_analyst, dashboard):
@@ -2616,12 +2655,12 @@ def test_non_creator_analyst_cannot_rename_another_analysts_group(
 # ---------------------------------------------------------------------------
 
 
-def test_edit_grant_on_no_access_floor_returns_edit(org, owner_analyst, no_access_member):
+def test_edit_grant_on_no_access_floor_returns_edit(org, owner_analyst, no_access_analyst):
     """Explicit Edit grant survives no-access floor → user reads Edit."""
     d = Dashboard.objects.create(title="D-B01", org=org, created_by=owner_analyst)
     try:
-        _grant(org, d, no_access_member, AccessLevel.EDIT)
-        assert get_user_access(no_access_member, "dashboard", d.id) == AccessLevel.EDIT
+        _grant(org, d, no_access_analyst, AccessLevel.EDIT)
+        assert get_user_access(no_access_analyst, "dashboard", d.id) == AccessLevel.EDIT
     finally:
         d.delete()
 
@@ -2758,7 +2797,12 @@ def test_pending_group_membership_promoted_on_invite_accept(org, owner_analyst):
 def test_promoted_share_gives_effective_access(org, owner_analyst, dashboard):
     """After acceptance, the promoted share confers effective access via
     get_user_access on the shared resource."""
-    invite = _invitation(org, owner_analyst, "accessuser@t.com")
+    OrgPreferences.objects.create(
+        org=org,
+        default_member_level=AccessLevel.VIEW,
+        default_analyst_level=AccessLevel.NO_ACCESS,
+    )
+    invite = _invitation(org, owner_analyst, "accessuser@t.com", role_slug=ANALYST_ROLE)
     _pending_share(org, ResourceType.DASHBOARD, dashboard.id, invite, AccessLevel.EDIT)
 
     accept_invitation_v1(AcceptInvitationSchema(invite_code=invite.invite_code, password="pw"))

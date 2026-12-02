@@ -100,7 +100,7 @@ def test_ai_chart_renders_on_dashboard(orguser, org_warehouse, seed_db, chart_ty
     ), patch(f"{CHARTS_SERVICE}.build_chart_query"), patch(
         f"{CHARTS_SERVICE}.execute_chart_query", return_value=WAREHOUSE_ROWS[chart_type]
     ):
-        response = get_chart_data_by_id(mock_request(orguser), chart.id)
+        response = get_chart_data_by_id(mock_request(orguser), chart_id=chart.id)
 
     assert response.echarts_config
 

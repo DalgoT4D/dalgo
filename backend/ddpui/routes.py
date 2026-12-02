@@ -18,6 +18,7 @@ from ddpui.api.transform_api import transform_router
 from ddpui.api.user_org_api import user_org_router
 from ddpui.api.user_preferences_api import userpreference_router
 from ddpui.api.org_preferences_api import orgpreference_router
+from ddpui.api.rls_api import rls_router
 from ddpui.api.warehouse_api import warehouse_router
 from ddpui.api.webhook_api import webhook_router
 from ddpui.api.charts_api import charts_router
@@ -102,6 +103,7 @@ transform_router.tags = ["Transform"]
 user_org_router.tags = ["UserOrg"]
 userpreference_router.tags = ["UserPreference"]
 orgpreference_router.tags = ["OrgPreference"]
+rls_router.tags = ["RowAccess"]
 warehouse_router.tags = ["Warehouse"]
 webhook_router.tags = ["Webhook"]
 charts_router.tags = ["Charts"]
@@ -131,6 +133,7 @@ src_api.add_router("/api/warehouse/", warehouse_router)
 src_api.add_router("/api/", user_org_router)
 src_api.add_router("/webhooks/", webhook_router)
 src_api.add_router("/api/orgpreferences/", orgpreference_router)
+src_api.add_router("/api/rls/", rls_router)
 src_api.add_router("/api/charts/", charts_router)
 src_api.add_router("/api/dashboards/", dashboard_native_router)
 src_api.add_router("/api/filters/", filter_router)
