@@ -11,7 +11,7 @@ from ddpui.ddpprefect import (
     FLOW_RUN_RUNNING_STATE_NAME,
     FLOW_RUN_PENDING_STATE_NAME,
 )
-from ddpui.api.webhook_api import create_or_update_flowrun
+from ddpui.core.webhooks.webhook_functions import create_or_update_flowrun
 
 
 class Command(BaseCommand):
