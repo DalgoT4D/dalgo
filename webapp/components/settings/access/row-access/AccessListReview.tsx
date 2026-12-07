@@ -2,19 +2,18 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { AccessListUpload, ReviewItem, ScopeValue } from '@/types/row-access';
+import type { AccessListUpload, ReviewItem } from '@/types/row-access';
+import {
+  DashboardsAffectedDialog,
+  DatasetsFilteredDialog,
+  MembersScopedDialog,
+} from './SummaryDialogs';
 
 interface AccessListReviewProps {
   upload: AccessListUpload;
 }
 
-type SummaryTab = 'members' | 'datasets' | 'dashboards';
-
-function formatScope(value: ScopeValue | undefined): string {
-  if (value === '*') return 'All';
-  if (!value || value.length === 0) return '(blank)';
-  return value.join(', ');
-}
+type SummaryPopup = 'members' | 'datasets' | 'dashboards';
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -40,7 +39,7 @@ function formatItem(item: unknown): string {
 }
 
 // plain-language title and explanation for each kind of warning or info
-function describe(group: ReviewItem): { title: string; detail: string } {
+function describe(group: ReviewItem, isDraft: boolean): { title: string; detail: string } {
   const n = group.count;
   const first = group.items[0] as Record<string, string> | string;
   switch (group.kind) {
@@ -56,6 +55,13 @@ function describe(group: ReviewItem): { title: string; detail: string } {
         detail: "They aren't on the sheet, so no rows match. Add a row for each, or * for all.",
       };
     case 'will_be_invited':
+      // a saved list already sent the invites
+      if (!isDraft)
+        return {
+          title: `${plural(n, "person hasn't", "people haven't")} joined yet`,
+          detail:
+            'They were invited when the list was saved. Their access starts when they accept.',
+        };
       return {
         title: `${plural(n, 'person', 'people')} will be invited when you accept`,
         detail: "They aren't in your organisation yet. Check for typos before accepting.",
@@ -98,9 +104,17 @@ function describe(group: ReviewItem): { title: string; detail: string } {
   }
 }
 
-function AttentionRow({ group, isWarning }: { group: ReviewItem; isWarning: boolean }) {
+function AttentionRow({
+  group,
+  isWarning,
+  isDraft,
+}: {
+  group: ReviewItem;
+  isWarning: boolean;
+  isDraft: boolean;
+}) {
   const [open, setOpen] = useState(false);
-  const { title, detail } = describe(group);
+  const { title, detail } = describe(group, isDraft);
   const lines = [...new Set(group.items.map(formatItem))];
 
   return (
@@ -139,13 +153,11 @@ function AttentionRow({ group, isWarning }: { group: ReviewItem; isWarning: bool
 function SummaryTile({
   value,
   label,
-  active,
   onClick,
   testId,
 }: {
   value: number;
   label: string;
-  active: boolean;
   onClick: () => void;
   testId: string;
 }) {
@@ -154,9 +166,7 @@ function SummaryTile({
       type="button"
       onClick={onClick}
       data-testid={testId}
-      className={`text-left rounded-lg border p-4 cursor-pointer bg-muted/30 hover:bg-muted/60 ${
-        active ? 'border-primary' : ''
-      }`}
+      className="text-left rounded-lg border p-4 cursor-pointer bg-muted/30 hover:bg-muted/60"
     >
       <div className="text-2xl font-semibold">{value}</div>
       <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
@@ -168,16 +178,14 @@ function SummaryTile({
 }
 
 export function AccessListReview({ upload }: AccessListReviewProps) {
-  const [tab, setTab] = useState<SummaryTab | null>(null);
-  const { review_result: review, scope_columns: columns } = upload;
-  const tables = Object.entries(review.tables);
+  const [popup, setPopup] = useState<SummaryPopup | null>(null);
+  const { review_result: review } = upload;
   const dashboards = review.dashboards ?? [];
   const attention = [
     ...review.warnings.map((g) => ({ group: g, isWarning: true })),
     ...review.info.map((g) => ({ group: g, isWarning: false })),
   ];
-
-  const toggle = (next: SummaryTab) => setTab((cur) => (cur === next ? null : next));
+  const closePopup = () => setPopup(null);
 
   return (
     <>
@@ -190,88 +198,40 @@ export function AccessListReview({ upload }: AccessListReviewProps) {
           <SummaryTile
             value={review.counts.members_scoped ?? review.counts.people}
             label="Members scoped"
-            active={tab === 'members'}
-            onClick={() => toggle('members')}
+            onClick={() => setPopup('members')}
             testId="summary-members"
           />
           <SummaryTile
-            value={tables.length}
+            value={Object.keys(review.tables).length}
             label="Datasets filtered"
-            active={tab === 'datasets'}
-            onClick={() => toggle('datasets')}
+            onClick={() => setPopup('datasets')}
             testId="summary-datasets"
           />
           <SummaryTile
             value={dashboards.length}
             label="Dashboards affected"
-            active={tab === 'dashboards'}
-            onClick={() => toggle('dashboards')}
+            onClick={() => setPopup('dashboards')}
             testId="summary-dashboards"
           />
         </div>
-
-        {tab === 'members' && (
-          <div className="mt-4 border rounded-lg overflow-auto max-h-96">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50 sticky top-0">
-                <tr>
-                  <th className="text-left p-2 font-medium">Email</th>
-                  {columns.map((col) => (
-                    <th key={col} className="text-left p-2 font-medium">
-                      {col}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {upload.rows.map((row) => (
-                  <tr key={row.id} className="border-t">
-                    <td className="p-2">
-                      {row.email}
-                      {!row.joined && (
-                        <span className="ml-2 text-xs text-muted-foreground">(not in org yet)</span>
-                      )}
-                    </td>
-                    {columns.map((col) => (
-                      <td key={col} className="p-2">
-                        {formatScope(row.scope_values[col])}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'datasets' && (
-          <ul className="mt-4 border rounded-lg divide-y text-sm max-h-96 overflow-y-auto">
-            {tables.map(([name, cols]) => (
-              <li key={name} className="p-3 flex justify-between gap-4">
-                <span className="font-medium">{name}</span>
-                <span className="text-muted-foreground">filtered by {cols.join(', ')}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {tab === 'dashboards' && (
-          <ul className="mt-4 border rounded-lg divide-y text-sm max-h-96 overflow-y-auto">
-            {dashboards.length === 0 && (
-              <li className="p-3 text-muted-foreground">No dashboard uses a filtered dataset.</li>
-            )}
-            {dashboards.map((d) => (
-              <li key={d.id} className="p-3 flex justify-between gap-4">
-                <span className="font-medium">{d.title}</span>
-                <span className="text-muted-foreground">
-                  {plural(d.filtered, 'chart', 'charts')} filtered
-                  {d.not_filtered > 0 && `, ${d.not_filtered} shown in full`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
+
+      <MembersScopedDialog
+        uploadId={upload.upload_id}
+        open={popup === 'members'}
+        onClose={closePopup}
+      />
+      <DatasetsFilteredDialog
+        tables={review.tables}
+        unfilteredTables={review.unfiltered_tables ?? []}
+        open={popup === 'datasets'}
+        onClose={closePopup}
+      />
+      <DashboardsAffectedDialog
+        dashboards={dashboards}
+        open={popup === 'dashboards'}
+        onClose={closePopup}
+      />
 
       {attention.length > 0 && (
         <div className="bg-white border rounded-lg p-6" data-testid="access-list-attention">
@@ -282,7 +242,12 @@ export function AccessListReview({ upload }: AccessListReviewProps) {
           </p>
           <ul className="border rounded-lg">
             {attention.map(({ group, isWarning }) => (
-              <AttentionRow key={group.kind} group={group} isWarning={isWarning} />
+              <AttentionRow
+                key={group.kind}
+                group={group}
+                isWarning={isWarning}
+                isDraft={upload.saved_at === null}
+              />
             ))}
           </ul>
         </div>

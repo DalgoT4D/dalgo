@@ -21,7 +21,6 @@ class OrgRlsSheet(models.Model):
     scope_columns = models.JSONField(default=list)
     # warnings, info, people, tables and counts from the review; never blocking errors
     review_result = models.JSONField(default=dict)
-    previewed = models.BooleanField(default=False)
     uploaded_by = models.ForeignKey(OrgUser, null=True, on_delete=models.SET_NULL, related_name="+")
     uploaded_at = models.DateTimeField(auto_now_add=True)
     saved_by = models.ForeignKey(OrgUser, null=True, on_delete=models.SET_NULL, related_name="+")

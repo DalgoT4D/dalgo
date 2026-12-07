@@ -30,7 +30,6 @@ class Migration(migrations.Migration):
                 ("file_name", models.CharField(max_length=255)),
                 ("scope_columns", models.JSONField(default=list)),
                 ("review_result", models.JSONField(default=dict)),
-                ("previewed", models.BooleanField(default=False)),
                 ("uploaded_at", models.DateTimeField(auto_now_add=True)),
                 ("saved_at", models.DateTimeField(null=True)),
                 (

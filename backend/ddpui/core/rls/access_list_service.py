@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from sqlalchemy import column, distinct, select, table
 
+from ddpui.core.rls.constants import EVERY_VALUE
 from ddpui.core.rls.exceptions import (
     AccessListBlockedError,
     DraftExistsError,
@@ -33,7 +34,6 @@ from ddpui.utils.warehouse.client.warehouse_factory import WarehouseFactory
 
 logger = CustomLogger("ddpui.core.rls")
 
-EVERY_VALUE = "*"
 # first template's placeholder columns; the admin renames them to warehouse column names
 TEMPLATE_COLUMNS = ["column1", "column2"]
 # distinct values read per table column; enough for district/taluka/id style columns
@@ -41,6 +41,8 @@ MAX_VALUES_PER_COLUMN = 50000
 # longest list shown for a single warning or info item
 MAX_ITEMS_SHOWN = 50
 SYSTEM_SCHEMAS = {"information_schema", "pg_catalog", "pg_toast"}
+# review warnings that depend only on who is in the org, in the order they are shown
+PEOPLE_CHECKS = ("admins_on_sheet", "members_not_on_sheet", "will_be_invited")
 
 
 # ---------------------------------------------------------------------------
@@ -166,21 +168,49 @@ def _dashboard_tables(org: Org) -> list[tuple[Dashboard, list[str]]]:
     return result
 
 
-def _dashboards_affected(org: Org, filtered_tables: set[str]) -> list[dict]:
-    """Dashboards with at least one chart or KPI on a filtered table."""
-    affected = []
-    for dashboard, on_tables in _dashboard_tables(org):
-        filtered = sum(1 for t in on_tables if t in filtered_tables)
-        if filtered:
-            affected.append(
-                {
-                    "id": dashboard.id,
-                    "title": dashboard.title,
-                    "filtered": filtered,
-                    "not_filtered": len(on_tables) - filtered,
-                }
-            )
-    return affected
+def _dashboards_affected(dashboard_tables: list, filtered_tables: set[str]) -> list[dict]:
+    """Dashboards with a chart or KPI, scoped when any of them is on a filtered table."""
+    return [
+        {
+            "id": dashboard.id,
+            "title": dashboard.title,
+            "scoped": any(t in filtered_tables for t in on_tables),
+        }
+        for dashboard, on_tables in dashboard_tables
+        if on_tables
+    ]
+
+
+def _review_item(kind: str, entries: list) -> dict:
+    return {"kind": kind, "count": len(entries), "items": entries[:MAX_ITEMS_SHOWN]}
+
+
+def _orgusers_by_email(org: Org) -> dict[str, OrgUser]:
+    return {
+        ou.user.email.lower(): ou
+        for ou in OrgUser.objects.filter(org=org).select_related("user", "new_role")
+    }
+
+
+def _people_checks(orgusers: dict[str, OrgUser], on_list: set[str]) -> dict:
+    """Checks that depend only on who is in the org, so they can be redone on every page load."""
+
+    def slug(email):
+        ou = orgusers.get(email)
+        return ou.new_role.slug if ou and ou.new_role else None
+
+    return {
+        # admins and analysts are never filtered, so their rows have no effect
+        "admins_on_sheet": sorted(
+            e for e in on_list if slug(e) is not None and slug(e) != RoleSlug.MEMBER
+        ),
+        "members_not_on_sheet": sorted(
+            e for e in orgusers if slug(e) == RoleSlug.MEMBER and e not in on_list
+        ),
+        "will_be_invited": sorted(e for e in on_list if e not in orgusers),
+        # Members in Dalgo who are on the sheet; invited people count once they join
+        "members_scoped": sum(1 for e in on_list if slug(e) == RoleSlug.MEMBER),
+    }
 
 
 def review(org: Org, scope_columns, rows, warehouse_client) -> tuple[list[tuple], dict]:
@@ -209,10 +239,7 @@ def review(org: Org, scope_columns, rows, warehouse_client) -> tuple[list[tuple]
                 all_values[scope_col].setdefault(k, v)
 
     # link emails to people in this org
-    orgusers = {
-        ou.user.email.lower(): ou
-        for ou in OrgUser.objects.filter(org=org).select_related("user", "new_role")
-    }
+    orgusers = _orgusers_by_email(org)
 
     cleaned = []
     not_found = []
@@ -256,20 +283,7 @@ def review(org: Org, scope_columns, rows, warehouse_client) -> tuple[list[tuple]
         cleaned.append((email, orgusers.get(email), clean))
 
     on_list = {email for email, _ in rows}
-    members_missing = sorted(
-        email
-        for email, ou in orgusers.items()
-        if ou.new_role and ou.new_role.slug == RoleSlug.MEMBER and email not in on_list
-    )
-    to_invite = sorted(email for email in on_list if email not in orgusers)
-    # admins and analysts are never filtered, so their rows have no effect
-    admins_listed = sorted(
-        email
-        for email in on_list
-        if email in orgusers
-        and orgusers[email].new_role
-        and orgusers[email].new_role.slug != RoleSlug.MEMBER
-    )
+    people = _people_checks(orgusers, on_list)
 
     # a table whose column never matches the listed values, though other tables do
     same_named = []
@@ -297,41 +311,42 @@ def review(org: Org, scope_columns, rows, warehouse_client) -> tuple[list[tuple]
                 {"column": col, "values": values[:MAX_ITEMS_SHOWN], "count": len(values)}
             )
 
-    def item(kind, entries):
-        return {"kind": kind, "count": len(entries), "items": entries[:MAX_ITEMS_SHOWN]}
-
     warnings = [
         w
-        for w in [
-            item("admins_on_sheet", admins_listed),
-            item("members_not_on_sheet", members_missing),
-            item("will_be_invited", to_invite),
-            item("values_not_found", not_found),
-            item("blank_cells", blanks),
-            item("column_never_matches", same_named),
+        for w in [_review_item(kind, people[kind]) for kind in PEOPLE_CHECKS]
+        + [
+            _review_item("values_not_found", not_found),
+            _review_item("blank_cells", blanks),
+            _review_item("column_never_matches", same_named),
         ]
         if w["count"]
     ]
     info = [
         i
         for i in [
-            item("tables_missing_column", partial),
-            item("sees_everything", everything),
-            item("values_given_to_nobody", unassigned),
+            _review_item("tables_missing_column", partial),
+            _review_item("sees_everything", everything),
+            _review_item("values_given_to_nobody", unassigned),
         ]
         if i["count"]
     ]
-    members_scoped = sum(
-        1
-        for email in on_list
-        if orgusers.get(email) and orgusers[email].new_role.slug == RoleSlug.MEMBER
-    )
+
+    not_found_by_email: dict[str, dict[str, list[str]]] = defaultdict(dict)
+    for entry in not_found:
+        not_found_by_email[entry["email"]].setdefault(entry["column"], []).append(entry["value"])
+
+    filtered_tables = {t.lower() for t in tables}
+    dashboard_tables = _dashboard_tables(org)
+    used_tables = {t for _, on_tables in dashboard_tables for t in on_tables}
     review_result = {
         "warnings": warnings,
         "info": info,
         "tables": {t: sorted(cols) for t, cols in sorted(tables.items())},
-        "dashboards": _dashboards_affected(org, {t.lower() for t in tables}),
-        "counts": {"people": len(on_list), "members_scoped": members_scoped},
+        # tables on dashboards that no scope column filters
+        "unfiltered_tables": sorted(used_tables - filtered_tables),
+        "dashboards": _dashboards_affected(dashboard_tables, filtered_tables),
+        "not_found": dict(not_found_by_email),
+        "counts": {"people": len(on_list), "members_scoped": people["members_scoped"]},
     }
     return cleaned, review_result
 
@@ -478,27 +493,42 @@ def discard_draft(orguser: OrgUser, upload_id: int) -> None:
         raise DraftNotCurrentError(upload_id)
 
 
-def _upload_summary(upload: Optional[OrgRlsSheet]) -> Optional[dict]:
+def _upload_summary(upload: Optional[OrgRlsSheet], orgusers: dict[str, OrgUser]) -> Optional[dict]:
     if upload is None:
         return None
+    rows = [
+        {
+            "id": row.id,
+            "email": row.orguser.user.email if row.orguser else row.email,
+            "joined": row.orguser_id is not None,
+            "scope_values": row.scope_values,
+        }
+        for row in upload.rows.select_related("orguser__user").order_by("id")
+    ]
     return {
         "upload_id": upload.id,
         "file_name": upload.file_name,
         "scope_columns": upload.scope_columns,
-        "review_result": upload.review_result,
+        "review_result": _with_current_people(
+            upload.review_result, orgusers, {r["email"].lower() for r in rows}
+        ),
         "uploaded_by": upload.uploaded_by.user.email if upload.uploaded_by else None,
         "uploaded_at": upload.uploaded_at.isoformat(),
         "saved_by": upload.saved_by.user.email if upload.saved_by else None,
         "saved_at": upload.saved_at.isoformat() if upload.saved_at else None,
-        "rows": [
-            {
-                "id": row.id,
-                "email": row.orguser.user.email if row.orguser else row.email,
-                "joined": row.orguser_id is not None,
-                "scope_values": row.scope_values,
-            }
-            for row in upload.rows.select_related("orguser__user").order_by("id")
-        ],
+        "rows": rows,
+    }
+
+
+def _with_current_people(review_result: dict, orgusers: dict, on_list: set[str]) -> dict:
+    """The stored review with the people checks redone, e.g. after someone accepts their invite."""
+    people = _people_checks(orgusers, on_list)
+    stored = [w for w in review_result.get("warnings", []) if w["kind"] not in PEOPLE_CHECKS]
+    redone = [_review_item(kind, people[kind]) for kind in PEOPLE_CHECKS if people[kind]]
+    return {
+        **review_result,
+        "warnings": redone + stored,
+        "counts": {**review_result.get("counts", {}), "members_scoped": people["members_scoped"]},
     }
 
 
@@ -510,19 +540,23 @@ def get_status(org: Org) -> dict:
             "uploaded_by__user", "saved_by__user"
         )
     }
+    orgusers = _orgusers_by_email(org)
     return {
-        "live": _upload_summary(uploads.get(OrgRlsSheet.Status.LIVE)),
-        "draft": _upload_summary(uploads.get(OrgRlsSheet.Status.DRAFT)),
+        "live": _upload_summary(uploads.get(OrgRlsSheet.Status.LIVE), orgusers),
+        "draft": _upload_summary(uploads.get(OrgRlsSheet.Status.DRAFT), orgusers),
     }
 
 
-def _person_status(scope_rows: list[dict]) -> str:
-    """everything: a row with * on every column; nothing: every row has a blank column."""
+def _person_status(scope_rows: list[dict], not_found: dict[str, list[str]]) -> str:
+    """everything: a row with * on every column; nothing: every row has a column with no value found."""
     if not scope_rows:
         return "not_on_list"
     if any(all(v == EVERY_VALUE for v in row.values()) for row in scope_rows):
         return "everything"
-    if all(any(v == [] for v in row.values()) for row in scope_rows):
+    if all(
+        any(v != EVERY_VALUE and not set(v) - set(not_found.get(col, [])) for col, v in row.items())
+        for row in scope_rows
+    ):
         return "nothing"
     return "partial"
 
@@ -535,6 +569,7 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
     filtered_tables = {
         t.lower(): cols for t, cols in upload.review_result.get("tables", {}).items()
     }
+    not_found = upload.review_result.get("not_found", {})
     dashboard_tables = _dashboard_tables(org)
     dashboards = [d for d, _ in dashboard_tables]
 
@@ -553,16 +588,20 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
     result = []
     for person in people.values():
         orguser = person["orguser"]
+        email = orguser.user.email if orguser else person["email"]
+        # a joined person's row has no email, so look up by their login email
+        person_not_found = not_found.get(email.lower(), {})
         entry = {
             "key": f"u{orguser.id}" if orguser else f"e{person['email']}",
-            "email": orguser.user.email if orguser else person["email"],
+            "email": email,
             "name": (
                 f"{orguser.user.first_name} {orguser.user.last_name}".strip() if orguser else ""
             ),
             "role": orguser.new_role.slug if orguser and orguser.new_role else "member",
             "joined": orguser is not None,
             "scope_rows": person["rows"],
-            "status": _person_status(person["rows"]),
+            "status": _person_status(person["rows"], person_not_found),
+            "not_found": person_not_found,
             "tables": [],
             "dashboards": [],
         }

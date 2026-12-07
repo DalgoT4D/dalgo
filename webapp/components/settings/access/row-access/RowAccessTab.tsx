@@ -1,7 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { FileText, TriangleAlert, Upload } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { Download, FileText, TriangleAlert, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
@@ -100,36 +100,82 @@ function DraftFooter({
   );
 }
 
+function SavedFileActions({
+  isBusy,
+  onDownload,
+  onUpdateFile,
+}: {
+  isBusy: boolean;
+  onDownload: () => void;
+  onUpdateFile: () => void;
+}) {
+  return (
+    <span className="flex items-center gap-2">
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={onDownload}
+        disabled={isBusy}
+        aria-label="Download template"
+        title="Download template"
+        data-testid="row-access-template-btn"
+      >
+        <Download className="h-4 w-4 text-muted-foreground" />
+      </Button>
+      <Button
+        variant="outline"
+        onClick={onUpdateFile}
+        disabled={isBusy}
+        data-testid="row-access-upload-btn"
+      >
+        {isBusy ? 'CHECKING…' : 'UPDATE FILE'}
+      </Button>
+    </span>
+  );
+}
+
 function formatWhen(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '';
 }
 
-function FileRow({ upload, isDraft }: { upload: AccessListUpload; isDraft: boolean }) {
-  return (
-    <div
-      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-4 py-3"
-      data-testid={isDraft ? 'row-access-draft-bar' : 'row-access-live'}
-    >
-      <span className="flex items-center gap-3 text-sm font-medium">
-        <FileText className="h-4 w-4 text-muted-foreground" />
-        {upload.file_name}
+function FileRow({
+  upload,
+  isDraft,
+  actions,
+}: {
+  upload: AccessListUpload;
+  isDraft: boolean;
+  // when given, these sit on the right and the status moves below the row
+  actions?: ReactNode;
+}) {
+  const status = isDraft ? (
+    <span className="text-xs text-muted-foreground">
+      <span className="mr-2 rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
+        Unsaved
       </span>
-      {isDraft ? (
-        <span className="text-xs text-muted-foreground">
-          <span className="mr-2 rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
-            Unsaved
-          </span>
-          Uploaded by {upload.uploaded_by ?? 'someone'}, {formatWhen(upload.uploaded_at)}
+      Uploaded by {upload.uploaded_by ?? 'someone'}, {formatWhen(upload.uploaded_at)}
+    </span>
+  ) : (
+    <span className="text-xs text-muted-foreground">
+      <span className="mr-2 rounded bg-primary/10 px-2 py-0.5 font-medium text-primary">Saved</span>
+      Last saved by {upload.saved_by ?? 'someone'} on {formatWhen(upload.saved_at)}
+    </span>
+  );
+
+  return (
+    <>
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-4 py-3"
+        data-testid={isDraft ? 'row-access-draft-bar' : 'row-access-live'}
+      >
+        <span className="flex items-center gap-3 text-sm font-medium">
+          <FileText className="h-4 w-4 text-muted-foreground" />
+          {upload.file_name}
         </span>
-      ) : (
-        <span className="text-xs text-muted-foreground">
-          <span className="mr-2 rounded bg-primary/10 px-2 py-0.5 font-medium text-primary">
-            Saved
-          </span>
-          Last saved by {upload.saved_by ?? 'someone'} on {formatWhen(upload.saved_at)}
-        </span>
-      )}
-    </div>
+        {actions ?? status}
+      </div>
+      {actions && <div>{status}</div>}
+    </>
   );
 }
 
@@ -140,6 +186,7 @@ export function RowAccessTab() {
 
   const [isSaving, setIsSaving] = useState(false);
   const [confirmOffOpen, setConfirmOffOpen] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   // an unsaved upload is reviewed first, then its member list is checked before saving
   const [step, setStep] = useState<DraftStep>('review');
@@ -281,9 +328,24 @@ export function RowAccessTab() {
               onChange={(e) => handleFile(e.target.files?.[0])}
             />
 
-            {shown && <FileRow upload={shown} isDraft={!!draft} />}
+            {shown && (
+              <FileRow
+                upload={shown}
+                isDraft={!!draft}
+                actions={
+                  live &&
+                  !draft && (
+                    <SavedFileActions
+                      isBusy={isBusy}
+                      onDownload={handleTemplate}
+                      onUpdateFile={() => fileInput.current?.click()}
+                    />
+                  )
+                }
+              />
+            )}
 
-            {!draft && (
+            {!draft && !live && (
               <>
                 <div className="flex gap-3">
                   <Button
@@ -293,7 +355,7 @@ export function RowAccessTab() {
                     data-testid="row-access-upload-btn"
                   >
                     <Upload className="h-4 w-4 mr-2" />
-                    {isBusy ? 'Checking…' : live ? 'Upload new CSV' : 'Upload CSV'}
+                    {isBusy ? 'Checking…' : 'Upload CSV'}
                   </Button>
                   <Button
                     variant="outline"
@@ -304,13 +366,11 @@ export function RowAccessTab() {
                     DOWNLOAD TEMPLATE
                   </Button>
                 </div>
-                {!live && (
-                  <p className="text-sm text-muted-foreground max-w-3xl">
-                    The template already lists your organisation&apos;s members. Set what each
-                    member can see, then upload the completed CSV to review the access rules before
-                    they go live.
-                  </p>
-                )}
+                <p className="text-sm text-muted-foreground max-w-3xl">
+                  The template already lists your organisation&apos;s members. Set what each member
+                  can see, then upload the completed CSV to review the access rules before they go
+                  live.
+                </p>
               </>
             )}
 
@@ -347,7 +407,7 @@ export function RowAccessTab() {
         <DraftFooter
           step={step}
           isBusy={isBusy}
-          onDiscard={handleDiscard}
+          onDiscard={() => setConfirmDiscardOpen(true)}
           onUpdateFile={() => fileInput.current?.click()}
           onAccept={() => setStep('members')}
           onBack={() => setStep('review')}
@@ -363,6 +423,20 @@ export function RowAccessTab() {
         confirmText="Turn off"
         type="warning"
         onConfirm={() => saveEnabled(false)}
+      />
+
+      <ConfirmationDialog
+        open={confirmDiscardOpen}
+        onOpenChange={setConfirmDiscardOpen}
+        title="Discard this upload?"
+        description={
+          live
+            ? 'The uploaded file and its review will be removed. Your saved list stays as it is.'
+            : 'The uploaded file and its review will be removed. No access rules have been applied yet.'
+        }
+        confirmText="Discard"
+        type="warning"
+        onConfirm={handleDiscard}
       />
     </div>
   );

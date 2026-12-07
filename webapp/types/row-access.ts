@@ -22,14 +22,14 @@ export interface ReviewItem {
 export interface AffectedDashboard {
   id: number;
   title: string;
-  filtered: number;
-  not_filtered: number;
+  scoped: boolean;
 }
 
 export interface ReviewResult {
   warnings: ReviewItem[];
   info: ReviewItem[];
   tables: Record<string, string[]>;
+  unfiltered_tables?: string[];
   dashboards?: AffectedDashboard[];
   counts: { people: number; members_scoped?: number };
 }
@@ -78,6 +78,8 @@ export interface MemberEntry {
   joined: boolean;
   scope_rows: Record<string, ScopeValue>[];
   status: MemberStatus;
+  // values on the sheet that aren't in the data, per column
+  not_found?: Record<string, string[]>;
   tables: { table: string; filtered_by: string[] }[];
   dashboards: { id: number; title: string; scoped: boolean }[];
 }

@@ -109,7 +109,15 @@ def test_review_cleans_values_and_reports_checks(
     # emails are lowercased and trimmed without being flagged
     assert "cleaned_emails" not in checks
     assert result["tables"] == {"prod.dams": ["district"], "prod.visits": ["district", "taluka"]}
+    assert result["not_found"] == {"invited@test.com": {"district": ["Pnue"]}}
+    # only member1: invited and lead aren't in the org yet, admin isn't scoped
     assert result["counts"]["members_scoped"] == 1
+
+
+def test_person_sees_nothing_when_no_value_is_found():
+    rows = [{"district": ["Pnue"], "taluka": "*"}]
+    assert svc._person_status(rows, {"district": ["Pnue"]}) == "nothing"
+    assert svc._person_status(rows, {}) == "partial"
 
 
 def test_review_blocks_column_in_no_table(org):  # pylint: disable=redefined-outer-name
@@ -152,6 +160,29 @@ def test_upload_save_discard(org, people):  # pylint: disable=redefined-outer-na
         "member1@test.com,Pune",
         "member2@test.com,",
     ]
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+def test_status_rechecks_people_after_someone_joins(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    content = b"email,district\nmember1@test.com,Pune\nnew@test.com,Pune\n"
+    svc.upload_draft(people["admin"], "list.csv", content)
+
+    def people_warnings():
+        review = svc.get_status(org)["draft"]["review_result"]
+        kinds = {w["kind"]: w["items"] for w in review["warnings"]}
+        return kinds, review["counts"]["members_scoped"]
+
+    kinds, scoped = people_warnings()
+    assert kinds["will_be_invited"] == ["new@test.com"]
+    assert scoped == 1
+
+    _orguser(org, "new@test.com", "member")
+    kinds, scoped = people_warnings()
+    assert "will_be_invited" not in kinds
+    assert scoped == 2
 
 
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
@@ -210,6 +241,21 @@ def test_member_list_statuses(org, people):  # pylint: disable=redefined-outer-n
         "lead@test.com": "everything",
         "invited@test.com": "partial",
     }
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+def test_member_list_marks_values_not_found_for_joined_members(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    draft = svc.upload_draft(
+        people["admin"], "list.csv", b"email,district\nmember1@test.com,Pnue\n"
+    )
+
+    member1 = next(p for p in svc.member_list(org, draft.id) if p["email"] == "member1@test.com")
+
+    assert member1["status"] == "nothing"
+    assert member1["not_found"] == {"district": ["Pnue"]}
 
 
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
