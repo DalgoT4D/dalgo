@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from sqlalchemy import column, distinct, select, table
 
+from ddpui.core.rls import schema_cache
 from ddpui.core.rls.constants import EVERY_VALUE
 from ddpui.core.rls.exceptions import (
     AccessListBlockedError,
@@ -421,6 +422,8 @@ def upload_draft(
         if existing:
             raise _draft_exists_error(existing) from err
         raise
+    # previewing this draft should use today's columns
+    schema_cache.forget_org(org.id)
     return draft
 
 
@@ -434,6 +437,8 @@ def save_draft(orguser: OrgUser, upload_id: int) -> list[str]:
         ).update(status=OrgRlsSheet.Status.LIVE, saved_by=orguser, saved_at=timezone.now())
         if updated == 0:
             raise DraftNotCurrentError(upload_id)
+    # the new list may use columns dbt just renamed or added
+    schema_cache.forget_org(org.id)
     # after the commit, so a failed save sends no emails
     return invite_people_on_list(org, upload_id, orguser)
 
@@ -593,6 +598,7 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
         person_not_found = not_found.get(email.lower(), {})
         entry = {
             "key": f"u{orguser.id}" if orguser else f"e{person['email']}",
+            "orguser_id": orguser.id if orguser else None,
             "email": email,
             "name": (
                 f"{orguser.user.first_name} {orguser.user.last_name}".strip() if orguser else ""

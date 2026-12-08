@@ -18,7 +18,8 @@ from ddpui.api.transform_api import transform_router
 from ddpui.api.user_org_api import user_org_router
 from ddpui.api.user_preferences_api import userpreference_router
 from ddpui.api.org_preferences_api import orgpreference_router
-from ddpui.api.rls_api import rls_router
+from ddpui.api.rls_api import DRAFT_NOT_CURRENT, rls_router
+from ddpui.core.rls.exceptions import DraftNotCurrentError, PreviewUserNotFoundError
 from ddpui.api.warehouse_api import warehouse_router
 from ddpui.api.webhook_api import webhook_router
 from ddpui.api.charts_api import charts_router
@@ -79,6 +80,18 @@ def drf_authentication_failed_handler(
     declares (AuthenticationFailed.status_code == 401).
     """
     return Response({"detail": str(exc)}, status=401)
+
+
+@src_api.exception_handler(PreviewUserNotFoundError)
+def preview_user_not_found_handler(request, exc):  # pylint: disable=unused-argument
+    """Raised from any data route by a preview header naming someone outside the org."""
+    return Response({"detail": "The person being previewed isn't in this org"}, status=404)
+
+
+@src_api.exception_handler(DraftNotCurrentError)
+def draft_not_current_handler(request, exc):  # pylint: disable=unused-argument
+    """Raised from any data route when the previewed draft was saved or discarded meanwhile."""
+    return Response({"detail": DRAFT_NOT_CURRENT}, status=409)
 
 
 @src_api.exception_handler(Exception)

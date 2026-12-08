@@ -1,6 +1,7 @@
 // Centralized API config and fetch utility
 
 import { useAuthStore } from '@/stores/authStore';
+import { rowAccessPreviewHeaders } from '@/lib/row-access-preview';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8002';
 
@@ -81,6 +82,7 @@ function getHeaders() {
     'Content-Type': 'application/json',
     // No Authorization header needed - cookies are sent automatically
     ...(selectedOrgSlug ? { 'x-dalgo-org': selectedOrgSlug } : {}),
+    ...rowAccessPreviewHeaders(),
   };
 }
 
@@ -352,6 +354,7 @@ export async function apiGetBinary(path: string, options: RequestInit = {}) {
   const selectedOrgSlug = getSelectOrg();
   const headers: HeadersInit = {
     ...(selectedOrgSlug ? { 'x-dalgo-org': selectedOrgSlug } : {}),
+    ...rowAccessPreviewHeaders(),
     ...(options.headers || {}),
   };
 

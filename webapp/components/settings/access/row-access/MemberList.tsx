@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Eye, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useMemberList } from '@/hooks/api/useRowAccess';
 import type { MemberEntry, MemberStatus, ScopeValue } from '@/types/row-access';
+import { PreviewDashboardsDialog } from './PreviewDashboardsDialog';
 
 const STATUS_BADGE: Record<MemberStatus, { label: string; className: string }> = {
   everything: { label: 'Sees everything', className: 'bg-primary/10 text-primary' },
@@ -44,7 +45,13 @@ function scopeSentence(row: Record<string, ScopeValue>): string {
   return `Scoped to ${limited.join('; ')}${tail}.`;
 }
 
-function MemberRow({ person }: { person: MemberEntry }) {
+function MemberRow({
+  person,
+  onPreview,
+}: {
+  person: MemberEntry;
+  onPreview: (person: MemberEntry) => void;
+}) {
   const [open, setOpen] = useState(false);
   const badge = STATUS_BADGE[person.status];
 
@@ -80,13 +87,18 @@ function MemberRow({ person }: { person: MemberEntry }) {
           </span>
         </td>
         <td className="p-3 text-right">
-          {/* dashboard preview as this person comes with the filtering engine */}
+          {/* someone only invited has no dashboards to preview yet */}
           <button
             type="button"
-            disabled
-            title="Preview comes soon"
+            disabled={!person.joined}
+            onClick={() => onPreview(person)}
+            title={
+              person.joined
+                ? `Preview as ${person.email}`
+                : "They haven't accepted the invite yet, so there's nothing to preview."
+            }
             aria-label={`Preview as ${person.email}`}
-            className="rounded border p-1.5 text-muted-foreground opacity-50"
+            className="rounded border p-1.5 text-muted-foreground hover:bg-muted/40 disabled:opacity-50 disabled:hover:bg-transparent"
             data-testid={`member-preview-${person.key}`}
           >
             <Eye className="h-4 w-4" />
@@ -173,9 +185,11 @@ function MemberRow({ person }: { person: MemberEntry }) {
   );
 }
 
-export function MemberList({ uploadId }: { uploadId: number }) {
+// isDraft: the list is an unsaved upload, so previews use it instead of the saved list
+export function MemberList({ uploadId, isDraft }: { uploadId: number; isDraft: boolean }) {
   const { members, isLoading } = useMemberList(uploadId);
   const [query, setQuery] = useState('');
+  const [previewing, setPreviewing] = useState<MemberEntry | null>(null);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -233,11 +247,17 @@ export function MemberList({ uploadId }: { uploadId: number }) {
               </tr>
             )}
             {visible.map((person) => (
-              <MemberRow key={person.key} person={person} />
+              <MemberRow key={person.key} person={person} onPreview={setPreviewing} />
             ))}
           </tbody>
         </table>
       </div>
+
+      <PreviewDashboardsDialog
+        person={previewing}
+        draftUploadId={isDraft ? uploadId : null}
+        onClose={() => setPreviewing(null)}
+      />
     </div>
   );
 }

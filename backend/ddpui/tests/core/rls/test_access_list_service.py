@@ -286,3 +286,18 @@ def test_upload_refuses_non_csv_file(org, people):  # pylint: disable=redefined-
         svc.upload_draft(people["admin"], "access.xlsx", b"email,district\na@test.com,Pune\n")
     assert err.value.errors[0]["message"].startswith("Only .csv files can be uploaded")
     assert not OrgRlsSheet.objects.filter(org=org).exists()
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+@patch.object(svc.schema_cache, "forget_org")
+def test_upload_and_save_clear_the_column_cache(
+    forget_org, org, people
+):  # pylint: disable=redefined-outer-name
+    draft = svc.upload_draft(
+        people["admin"], "list.csv", b"email,district\nmember1@test.com,Pune\n"
+    )
+    forget_org.assert_called_once_with(org.id)
+
+    svc.save_draft(people["admin"], draft.id)
+    assert forget_org.call_count == 2

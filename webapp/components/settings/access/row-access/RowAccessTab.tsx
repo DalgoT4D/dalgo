@@ -395,13 +395,13 @@ export function RowAccessTab() {
       </div>
 
       {enabled && shown && step === 'members' && draft ? (
-        <MemberList uploadId={draft.upload_id} />
+        <MemberList uploadId={draft.upload_id} isDraft />
       ) : (
         enabled && shown && <AccessListReview key={shown.upload_id} upload={shown} />
       )}
 
       {/* once saved, who sees what stays visible under the review */}
-      {enabled && live && !draft && <MemberList uploadId={live.upload_id} />}
+      {enabled && live && !draft && <MemberList uploadId={live.upload_id} isDraft={false} />}
 
       {enabled && draft && (
         <DraftFooter

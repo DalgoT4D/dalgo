@@ -22,6 +22,7 @@ from sqlalchemy.dialects import postgresql
 from ddpui.auth import orguser_has_permission
 from ddpui.core.access import access_control
 from ddpui.core.access.resource_share import sync_dashboard_cascade
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.core.audit_log_service import create_audit_log
 from ddpui.models.audit_log import AuditLogAction, AuditLogResourceType
 from ddpui.core.access.ownership import is_creator_or_admin
@@ -1092,7 +1093,13 @@ class DashboardService:
 
     @staticmethod
     def generate_filter_options(
-        schema: str, table: str, column: str, org_warehouse: OrgWarehouse, limit: int = 100
+        schema: str,
+        table: str,
+        column: str,
+        org_warehouse: OrgWarehouse,
+        limit: int = 100,
+        *,
+        scope: RowScope,
     ) -> List[Dict[str, str]]:
         """Generate filter options for categorical filters
 
@@ -1106,39 +1113,20 @@ class DashboardService:
         Returns:
             List of filter options with label and value
         """
-        # Check cache first
+        # the cache is shared by the whole org, so only unfiltered lists go in it
         cache_key = f"filter_options:{org_warehouse.org.id}:{schema}:{table}:{column}"
-        cached_options = cache.get(cache_key)
-
-        if cached_options is not None:
-            return cached_options
+        if scope.unrestricted:
+            cached_options = cache.get(cache_key)
+            if cached_options is not None:
+                return cached_options
 
         try:
             # Get warehouse client
             warehouse_client = get_warehouse_client(org_warehouse)
 
-            # Build query for distinct values
-            if org_warehouse.wtype == "postgres":
-                query = f"""
-                    SELECT DISTINCT "{column}" as value
-                    FROM "{schema}"."{table}"
-                    WHERE "{column}" IS NOT NULL
-                    ORDER BY value
-                    LIMIT {limit}
-                """
-            elif org_warehouse.wtype == "bigquery":
-                query = f"""
-                    SELECT DISTINCT `{column}` as value
-                    FROM `{org_warehouse.bq_location}.{schema}.{table}`
-                    WHERE `{column}` IS NOT NULL
-                    ORDER BY value
-                    LIMIT {limit}
-                """
-            else:
-                raise ValueError(f"Unsupported warehouse type: {org_warehouse.wtype}")
-
-            # Execute query
-            result = warehouse_client.execute(query)
+            result = get_value_filter_options_with_fallback(
+                warehouse_client, schema, table, column, limit, scope=scope
+            )
 
             # Extract values and format as objects with label and value
             # This matches what the frontend expects
@@ -1148,8 +1136,9 @@ class DashboardService:
                 if row.get("value") is not None
             ]
 
-            # Cache for 5 minutes
-            cache.set(cache_key, options, 300)
+            if scope.unrestricted:
+                # Cache for 5 minutes
+                cache.set(cache_key, options, 300)
 
             return options
         except Exception as e:
@@ -1307,6 +1296,8 @@ def get_value_filter_options_with_fallback(
     limit: int,
     constraints: Optional[List[Dict[str, Any]]] = None,
     search: Optional[str] = None,
+    *,
+    scope: RowScope,
 ) -> List[Dict[str, Any]]:
     """Distinct values + counts for a dropdown filter, optionally narrowed by constraints and/or a search term."""
 
@@ -1315,7 +1306,7 @@ def get_value_filter_options_with_fallback(
     qb = AggQueryBuilder()
     qb.add_column(column(column_name).label("value"))
     qb.add_aggregate_column(None, "count", alias="count")
-    qb.fetch_from(table_name, schema_name)
+    qb.fetch_from(table_name, schema_name, scope)
     qb.where_clause(column(column_name).isnot(None))
     apply_chart_filters(qb, constraints or [])
     if search_term:

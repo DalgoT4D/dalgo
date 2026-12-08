@@ -1,6 +1,7 @@
 import pytest
 from sqlalchemy import text
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import UNRESTRICTED
 
 
 class TestRollupSupport:
@@ -9,7 +10,7 @@ class TestRollupSupport:
     def test_group_cols_by_rollup_produces_rollup_clause(self):
         """ROLLUP columns should appear in GROUP BY ROLLUP(...) in compiled SQL"""
         qb = AggQueryBuilder()
-        qb.fetch_from("beneficiary_records", "public")
+        qb.fetch_from("beneficiary_records", "public", UNRESTRICTED)
         qb.add_column(text("district"))
         qb.add_column(text("program"))
         qb.group_cols_by_rollup("district", "program")
@@ -20,7 +21,7 @@ class TestRollupSupport:
     def test_multiple_rollup_groups(self):
         """Two separate ROLLUP groups should both appear in GROUP BY"""
         qb = AggQueryBuilder()
-        qb.fetch_from("beneficiary_records", "public")
+        qb.fetch_from("beneficiary_records", "public", UNRESTRICTED)
         qb.add_column(text("district"))
         qb.add_column(text("pivot_col"))
         qb.group_cols_by_rollup("district", "program")
@@ -32,7 +33,7 @@ class TestRollupSupport:
     def test_add_grouping_column(self):
         """GROUPING() function should appear in SELECT with alias"""
         qb = AggQueryBuilder()
-        qb.fetch_from("beneficiary_records", "public")
+        qb.fetch_from("beneficiary_records", "public", UNRESTRICTED)
         qb.add_column(text("district"))
         qb.add_grouping_column("district", "_grp_district")
         stmt = qb.build()
@@ -43,7 +44,7 @@ class TestRollupSupport:
     def test_rollup_with_regular_group_by(self):
         """ROLLUP columns and regular GROUP BY columns should coexist"""
         qb = AggQueryBuilder()
-        qb.fetch_from("beneficiary_records", "public")
+        qb.fetch_from("beneficiary_records", "public", UNRESTRICTED)
         qb.add_column(text("district"))
         qb.add_column(text("status"))
         qb.group_cols_by("status")

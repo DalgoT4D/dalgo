@@ -15,6 +15,7 @@ from ddpui.models.org_user import OrgUser
 from ddpui.models.resource_share import ResourceType
 from ddpui.models.dashboard import Dashboard, DashboardFilter
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.core.charts.charts_service import (
     apply_time_grain,
     format_time_grain_label,
@@ -359,7 +360,7 @@ class KPIService:
         return kpi_name
 
     @staticmethod
-    def get_kpi_summary(org: Org) -> List[dict]:
+    def get_kpi_summary(org: Org, *, scope: RowScope) -> List[dict]:
         """Batch compute all KPIs with current values + RAG for the KPI page."""
         kpis = (
             KPI.objects.filter(org=org)
@@ -377,7 +378,9 @@ class KPIService:
 
             if org_warehouse:
                 try:
-                    trend = KPIService._compute_trend(kpi_response, org_warehouse, limit=2)
+                    trend = KPIService._compute_trend(
+                        kpi_response, org_warehouse, limit=2, scope=scope
+                    )
                     if trend:
                         current_value = trend[-1]["value"]
                     if (
@@ -433,6 +436,8 @@ class KPIService:
         date_filter: Optional[dict] = None,
         limit: Optional[int] = None,
         dashboard_filters: Optional[List[dict]] = None,
+        *,
+        scope: RowScope,
     ) -> List[dict]:
         """Compute trend periods for a KPI. Single source of truth for trend queries.
 
@@ -447,7 +452,7 @@ class KPIService:
         sql_grain = TIME_GRAIN_TO_SQL.get(kpi_response.time_grain, "month")
 
         qb = AggQueryBuilder()
-        qb.fetch_from(metric.table_name, metric.schema_name)
+        qb.fetch_from(metric.table_name, metric.schema_name, scope)
 
         time_col = column(kpi_response.time_dimension_column)
         time_expr = apply_time_grain(time_col, sql_grain, warehouse_type)
@@ -505,7 +510,7 @@ class KPIService:
 
     @staticmethod
     def compute_latest_value(
-        kpi: KPI, org_warehouse: OrgWarehouse
+        kpi: KPI, org_warehouse: OrgWarehouse, *, scope: RowScope
     ) -> tuple[Optional[float], str, Optional[str]]:
         """Most-recent-period value for the KPI + SQL string + RAG status.
 
@@ -521,7 +526,9 @@ class KPIService:
 
         # Fallback: KPI without time grain → whole-dataset aggregate
         if not kpi.time_dimension_column or not kpi.time_grain:
-            value, sql_str = MetricService.compute_metric_value_with_sql(metric, org_warehouse)
+            value, sql_str = MetricService.compute_metric_value_with_sql(
+                metric, org_warehouse, scope=scope
+            )
             rag = compute_rag_status(
                 value,
                 kpi.target_value,
@@ -536,7 +543,7 @@ class KPIService:
         sql_grain = TIME_GRAIN_TO_SQL.get(kpi.time_grain, "month")
 
         qb = AggQueryBuilder()
-        qb.fetch_from(metric.table_name, metric.schema_name)
+        qb.fetch_from(metric.table_name, metric.schema_name, scope)
         time_col = column(kpi.time_dimension_column)
         time_expr = apply_time_grain(time_col, sql_grain, warehouse_type).label("period")
         qb.add_column(time_expr)
@@ -581,6 +588,8 @@ class KPIService:
         org: Org,
         date_filter: Optional[dict] = None,
         dashboard_filters: Optional[List[dict]] = None,
+        *,
+        scope: RowScope,
     ) -> dict:
         """Compute KPI data + echarts config.
 
@@ -601,7 +610,11 @@ class KPIService:
         periods = []
         try:
             periods = KPIService._compute_trend(
-                kpi_response, org_warehouse, date_filter, dashboard_filters=dashboard_filters
+                kpi_response,
+                org_warehouse,
+                date_filter,
+                dashboard_filters=dashboard_filters,
+                scope=scope,
             )
         except Exception as e:
             logger.error(f"Error computing KPI trend: {e}")
@@ -663,6 +676,8 @@ class KPIService:
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
         dashboard_filters: Optional[dict] = None,
+        *,
+        scope: RowScope,
     ) -> dict:
         """Get KPI chart data + echarts config (live from DB).
 
@@ -705,7 +720,11 @@ class KPIService:
             )
 
         return KPIService.compute_kpi_data(
-            kpi_response, org, date_filter=date_filter, dashboard_filters=resolved_dashboard_filters
+            kpi_response,
+            org,
+            date_filter=date_filter,
+            dashboard_filters=resolved_dashboard_filters,
+            scope=scope,
         )
 
     # ── Annotation methods ──────────────────────────────────────────────

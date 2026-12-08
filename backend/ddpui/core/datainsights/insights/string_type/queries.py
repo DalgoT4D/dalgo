@@ -15,6 +15,7 @@ from ddpui.core.datainsights.insights.insight_interface import (
     ColInsight,
     TranslateColDataType,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.utils.helpers import hash_dict
 
 
@@ -48,7 +49,7 @@ class DistributionChart(ColInsight):
             self.builder.add_column(string_col.label("category"))
             .add_column(func.count().label("count"))
             .where_clause(string_col.isnot(None))
-            .fetch_from(self.db_table, self.db_schema)
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .group_cols_by(string_col.name)
             .order_cols_by([("count", "desc")])
             .limit_rows(5)
@@ -64,7 +65,7 @@ class DistributionChart(ColInsight):
                 ).label("category"),
             )
             .add_column(func.count().label("count"))
-            .fetch_from(self.db_table, self.db_schema)
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .group_cols_by("category")
             .order_cols_by([("count", "desc")])
             .build()
@@ -157,7 +158,7 @@ class StringLengthStats(ColInsight):
             .add_column(func.count().over().label("total_rows"))
             .add_column(func.row_number().over(order_by=length_col).label("row_number"))
             .where_clause(string_col.isnot(None))
-            .fetch_from(self.db_table, self.db_schema)
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .subquery(alias="subquery")
         )
 
@@ -166,7 +167,7 @@ class StringLengthStats(ColInsight):
             .add_column(length_col.label(f"{col.name}_len"))
             .add_column(func.count().label("count"))
             .where_clause(length_col.isnot(None))
-            .fetch_from(self.db_table, self.db_schema)
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .group_cols_by(f"{col.name}_len")
             .having_clause(func.count() > 1)
             .order_cols_by([("count", "desc"), (f"{col.name}_len", "desc")])
@@ -207,7 +208,7 @@ class StringLengthStats(ColInsight):
         )
 
         return (
-            query.fetch_from(self.db_table, self.db_schema)
+            query.fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .where_clause(string_col.isnot(None))
             .build()
         )

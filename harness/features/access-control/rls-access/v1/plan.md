@@ -810,6 +810,7 @@ Nothing about types is stored at upload: values stay as text, and the type is re
 - Reuses the existing `Warehouse.get_table_columns(schema, table)` (`postgres.py`, `bigquery.py`), which already reads columns through the SQLAlchemy inspector for both warehouses.
 - One small change there: each column dict also returns `"python_type": column["type"].python_type.__name__` (`None` for `NullType`). Existing callers ignore the extra key.
 - Cached in Redis for 10 minutes per table, key `rls_cols:{org_id}:{schema}.{table}`. Returns `{column: python_type_name}`, e.g. `{"district": "str", "block_id": "int"}`.
+- Cleared for the whole org when a pipeline/dbt/sync run finishes (Prefect webhook) and when an access sheet is uploaded or saved, so renamed, added or dropped columns are picked up at once. The 10-minute expiry stays as a safety net.
 - Finding filtered tables at upload (§5.4 step 3) and the template's column search (§5.8) list tables with `get_tables()` and read each one through the same cache. This runs in the upload's Celery task, so many tables don't time out a request.
 - If the lookup fails, Members get `false()` for that table.
 
@@ -898,7 +899,7 @@ Spec §6: pick a person and see any dashboard exactly as they would, including e
 
 - **Only people who have joined can be previewed.** Someone still on the list by `email` shows in the "Preview as" picker greyed out: "Ravi hasn't accepted the invite yet, so there's nothing to preview." Once he accepts, he can be previewed like anyone else.
 - The webapp's dashboard view takes `?previewAs=<orguser_id>&draft=<upload_id>`. In preview mode, every data request carries `X-Row-Access-Preview: <orguser_id>`, plus `X-Row-Access-Draft: <upload_id>` when previewing a draft.
-- `row_scope.for_request(request)` honours these headers **only** for super-admins, Admins and Analysts in an org with the flag on. For anyone else they are ignored. The preview `OrgUser` must be in the same org (otherwise 404). The scope becomes `resolve_as_member(preview_orguser, draft_upload_id)`, and the route passes it down like any other scope. If that upload is no longer the org's draft, the request gets 409 "already saved or discarded" (§5.1 rule 3).
+- `row_scope.for_request(request)` honours these headers **only** for people with `can_manage_row_access` (super-admins and Admins) in an org with row access on. For anyone else, including Analysts, they are ignored. The preview `OrgUser` must be in the same org (otherwise 404). The scope becomes `resolve_as_member(preview_orguser, draft_upload_id)`, and the route passes it down like any other scope. If that upload is no longer the org's draft, the request gets 409 "already saved or discarded" (§5.1 rule 3).
 - **Preview needs the row access switch on** (§5.2). With it off the page is locked and the preview headers are ignored.
 - **Which list preview uses:** the draft upload if there is one (what the person **will** see after Save), otherwise the live upload (what they see **now**). So preview works before and after Save (spec §6: "after that, preview is available anytime").
 - `GET /api/rls/preview/dashboards/{id}/?orguser_id=` answers "can this person open this dashboard?" using `access_control` for that `OrgUser`. If they can't, the page shows "Rahul can't open this dashboard" instead of charts.

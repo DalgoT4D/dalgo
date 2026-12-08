@@ -15,6 +15,7 @@ from django.http import StreamingHttpResponse
 from ddpui import auth
 from ddpui.core import dbtautomation_service
 from ddpui.core.warehousefunctions import get_warehouse_data, fetch_warehouse_tables
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.models.org import OrgWarehouse
 from ddpui.models.org_user import OrgUser
 from ddpui.models.tasks import TaskProgressHashPrefix
@@ -88,7 +89,7 @@ def get_column_values(request, schema_name: str, table_name: str, column_name: s
         query_builder = AggQueryBuilder()
 
         # Set the table to select from
-        query_builder.fetch_from(table_name, schema_name)
+        query_builder.fetch_from(table_name, schema_name, UNRESTRICTED)
 
         # Select distinct values from the column
         from sqlalchemy import column, func, text, and_

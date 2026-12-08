@@ -26,6 +26,7 @@ from ddpui.core.kpi.kpi_service import (
     KPIPermissionError,
 )
 from ddpui.core.metric.metric_service import MetricNotFoundError
+from ddpui.core.rls import row_scope
 from ddpui.utils.custom_logger import CustomLogger
 from ddpui.utils.response_wrapper import api_response
 from ddpui.core.audit_log_service import create_audit_log
@@ -91,7 +92,7 @@ def list_kpis(
 def get_kpi_summary(request):
     """Batch compute all KPIs with current values + RAG for the KPI page."""
     orguser: OrgUser = request.orguser
-    return KPIService.get_kpi_summary(orguser.org)
+    return KPIService.get_kpi_summary(orguser.org, scope=row_scope.for_request(request))
 
 
 @kpi_router.post("/", response=KPIResponse)
@@ -262,6 +263,7 @@ def get_kpi_data(
             date_from=date_from,
             date_to=date_to,
             dashboard_filters=parsed_dashboard_filters,
+            scope=row_scope.for_request(request),
         )
     except KPINotFoundError:
         raise HttpError(404, "KPI not found") from None

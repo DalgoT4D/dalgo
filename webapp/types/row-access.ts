@@ -72,6 +72,7 @@ export type MemberStatus = 'everything' | 'partial' | 'nothing' | 'not_on_list';
 
 export interface MemberEntry {
   key: string;
+  orguser_id: number | null;
   email: string;
   name: string;
   role: string;

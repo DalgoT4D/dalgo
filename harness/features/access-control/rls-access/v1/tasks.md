@@ -30,16 +30,16 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Models `OrgRlsSheet` (with `file_name`; table `org_rls_sheet`) + `OrgRls` (one person's rule, orguser or email; FK `sheet`; table `org_rls`) + migration `0195_org_rls` (§5.1; renamed from OrgAccessListUpload/OrgAccessListRow)
 - [x] `OrgPreferences.row_access_enabled` + migration `0196_org_preferences_row_access_enabled` (§5.2)
 - [x] `ROW_ACCESS` feature flag (`feature_flags.py`)
-- [ ] `row_scope.py`: `RowScope`, `UNRESTRICTED`, `row_access_on`, `resolve_for_orguser`, `resolve_as_member`, `for_request`, `preview_headers` (§5.2)
-- [ ] Exceptions: `DraftExistsError`, `DraftNotCurrentError`, `PreviewUserNotFoundError` (§5.2)
-- [ ] `build_condition` + `condition_for` + `coerce` (§5.3)
-- [ ] Schema cache: `table_columns` in Redis, 10 min (§5.3)
-- [ ] `fetch_from(table, schema, scope)` with required `scope` (§5.3)
-- [ ] Pass `scope` through every route and service on the data path (§5.2 table)
-- [ ] CSV download: scope created before `StreamingHttpResponse` (§5.2)
+- [~] `row_scope.py`: `RowScope`, `UNRESTRICTED`, `row_access_on`, `resolve_for_orguser`, `resolve_as_member`, `for_request`, `preview_headers` (§5.2) — all but `preview_headers` (Task 9)
+- [x] Exceptions: `DraftExistsError`, `DraftNotCurrentError`, `PreviewUserNotFoundError` (§5.2)
+- [x] `build_condition` + `condition_for` + `coerce` (§5.3)
+- [x] Schema cache: `table_columns` in Redis, 10 min (§5.3)
+- [x] Clear the org's column cache on flow-run completion and on sheet upload/save
+- [x] `fetch_from(table, schema, scope)` with required `scope` (§5.3)
+- [~] Pass `scope` through every route and service on the data path (§5.2 table) — charts, maps, pivots, KPIs, metrics, filter values done; reports still `UNRESTRICTED` (Task 7), alerts per recipient in PR3
+- [x] CSV download: scope created before `StreamingHttpResponse` (§5.2)
 - [ ] Table guard `require_viewable_table` on payload routes (§5.9)
 - [x] Invite backfill in `accept_invitation_v1`: email rows → orguser (§5.1 rule 4)
-- [ ] Unit tests for the §2.1 ATECF table
 
 ## M3 — Upload, review, preview, save (§5.4–5.8, §5.15)
 

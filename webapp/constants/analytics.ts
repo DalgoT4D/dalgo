@@ -382,6 +382,7 @@ export const ANALYTICS_EVENTS = {
   ACCESS_LIST_SAVED: 'settings:access_list_saved',
   ACCESS_LIST_DISCARDED: 'settings:access_list_discarded',
   ACCESS_TEMPLATE_DOWNLOADED: 'settings:access_template_downloaded',
+  ROW_ACCESS_PREVIEW_OPENED: 'settings:row_access_preview_opened',
   // Auth / account
   PASSWORD_CHANGED: 'auth:password_changed',
   // Notifications

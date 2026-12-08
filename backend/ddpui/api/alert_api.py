@@ -7,7 +7,7 @@ from ninja.errors import HttpError
 
 from ddpui.auth import has_permission
 from ddpui.core.alerts import condition as condition_helpers
-from ddpui.core.alerts import scheduling
+from ddpui.core.alerts import recipient_scope, scheduling
 from ddpui.core.alerts.alert_service import AlertService
 from ddpui.core.alerts.exceptions import (
     AlertNotFoundError,
@@ -15,6 +15,8 @@ from ddpui.core.alerts.exceptions import (
     AlertValidationError,
 )
 from ddpui.core.audit_log_service import create_audit_log
+from ddpui.core.rls import row_scope
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.models.alert import Alert, AlertLog, AlertType
 from ddpui.models.audit_log import AuditLogAction, AuditLogResourceType
 from ddpui.models.metric import KPI, Metric
@@ -144,7 +146,7 @@ def _build_alert_response(alert: Alert) -> AlertResponse:
     )
 
 
-def _build_list_item(alert: Alert) -> AlertListItem:
+def _build_list_item(alert: Alert, scope: RowScope) -> AlertListItem:
     if alert.alert_type == AlertType.METRIC_THRESHOLD:
         source_kind = "metric"
         source_id = alert.metric_id
@@ -161,9 +163,10 @@ def _build_list_item(alert: Alert) -> AlertListItem:
         table = cfg.get("table_name") or ""
         source_name = f"{schema}.{table}".strip(".") if (schema or table) else None
 
-    # Last log entry — gives us last_fire_at
+    # Last log entry over the viewer's rows — gives us last_fire_at
     latest_log = (
         AlertLog.objects.filter(alert=alert, fired=True)
+        .filter(recipient_scope.logs_seen_by(scope))
         .order_by("-evaluated_at")
         .only("evaluated_at")
         .first()
@@ -199,7 +202,7 @@ def _build_list_item(alert: Alert) -> AlertListItem:
         schedule_cron=alert.schedule_cron,
         is_active=alert.is_active,
         last_fire_at=last_fire_at,
-        fire_streak=AlertService.compute_fire_streak(alert),
+        fire_streak=AlertService.compute_fire_streak(alert, scope=scope),
         created_by_email=(alert.created_by.user.email if alert.created_by else None),
     )
 
@@ -256,6 +259,7 @@ def list_alerts(
     if page_size < 1 or page_size > 100:
         page_size = 10
 
+    scope = row_scope.for_request(request)
     alerts, total = AlertService.list_alerts(
         org=orguser.org,
         page=page,
@@ -263,10 +267,11 @@ def list_alerts(
         search=search,
         is_active=is_active,
         frequency=frequency,
+        scope=scope,
     )
     total_pages = (total + page_size - 1) // page_size if total else 0
     return AlertListResponse(
-        data=[_build_list_item(a) for a in alerts],
+        data=[_build_list_item(a, scope) for a in alerts],
         total=total,
         page=page,
         page_size=page_size,
@@ -506,7 +511,13 @@ def get_alert_logs(request, alert_id: int, page: int = 1, page_size: int = 20):
         page_size = 20
 
     try:
-        logs, total = AlertService.get_log(alert_id, orguser.org, page=page, page_size=page_size)
+        logs, total = AlertService.get_log(
+            alert_id,
+            orguser.org,
+            page=page,
+            page_size=page_size,
+            scope=row_scope.for_request(request),
+        )
     except AlertNotFoundError:
         raise HttpError(404, "Alert not found") from None
 

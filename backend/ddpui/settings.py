@@ -91,7 +91,14 @@ CORS_ALLOW_METHODS = [
     "DELETE",
     "OPTIONS",
 ]
-CORS_ALLOW_HEADERS = (*default_headers, "x-dalgo-org", "X-CSRFToken")
+# the row access preview headers match PREVIEW_HEADER / DRAFT_HEADER in core/rls/constants.py
+CORS_ALLOW_HEADERS = (
+    *default_headers,
+    "x-dalgo-org",
+    "X-CSRFToken",
+    "X-Row-Access-Preview",
+    "X-Row-Access-Draft",
+)
 
 # Application definition
 

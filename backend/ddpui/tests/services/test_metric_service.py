@@ -24,6 +24,7 @@ from ddpui.core.metric.metric_service import (
     MetricDeleteBlockedError,
     MetricPermissionError,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.tests.api_tests.test_user_org_api import seed_db
 
 pytestmark = pytest.mark.django_db
@@ -599,7 +600,7 @@ class TestMetricConsumers:
 
 class TestMetricPreview:
     def test_preview_no_warehouse(self, org, sample_metric, seed_db):
-        result = MetricService.preview_metric_value(sample_metric.id, org)
+        result = MetricService.preview_metric_value(sample_metric.id, org, scope=UNRESTRICTED)
         assert result["value"] is None
         assert result["error"] == "Warehouse not configured"
 
@@ -608,7 +609,7 @@ class TestMetricPreview:
         mock_compute.return_value = 42.0
         OrgWarehouse.objects.create(org=org, wtype="postgres", credentials={})
 
-        result = MetricService.preview_metric_value(sample_metric.id, org)
+        result = MetricService.preview_metric_value(sample_metric.id, org, scope=UNRESTRICTED)
         assert result["value"] == 42.0
         assert result["error"] is None
 
@@ -619,7 +620,7 @@ class TestMetricPreview:
         mock_compute.side_effect = Exception("query failed")
         OrgWarehouse.objects.create(org=org, wtype="postgres", credentials={})
 
-        result = MetricService.preview_metric_value(sample_metric.id, org)
+        result = MetricService.preview_metric_value(sample_metric.id, org, scope=UNRESTRICTED)
         assert result["value"] is None
         assert "query failed" in result["error"]
 

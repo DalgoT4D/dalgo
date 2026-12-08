@@ -9,6 +9,7 @@ from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
 from ddpui.auth import has_permission
+from ddpui.core.access.access_control import get_user_access
 from ddpui.core.rls import access_list_service
 from ddpui.core.rls.exceptions import (
     AccessListBlockedError,
@@ -16,6 +17,8 @@ from ddpui.core.rls.exceptions import (
     DraftNotCurrentError,
 )
 from ddpui.core.rls.row_scope import row_access_on
+from ddpui.models.org_user import OrgUser
+from ddpui.models.resource_share import AccessLevel, ResourceType
 from ddpui.utils.response_wrapper import api_response
 
 rls_router = Router()
@@ -97,6 +100,20 @@ def save_access_list(request, upload_id: int):
     except DraftNotCurrentError as err:
         raise HttpError(409, DRAFT_NOT_CURRENT) from err
     return api_response(success=True, data={"invited": invited}, message="Access list saved")
+
+
+@rls_router.get("/preview/dashboards/{dashboard_id}/")
+@has_permission(["can_manage_row_access"])
+@require_row_access
+def can_preview_dashboard(request, dashboard_id: int, orguser_id: int):
+    """Whether the previewed person can open this dashboard at all."""
+    preview_orguser = OrgUser.objects.filter(id=orguser_id, org=request.orguser.org).first()
+    if preview_orguser is None:
+        raise HttpError(404, "The person being previewed isn't in this org")
+    level = get_user_access(preview_orguser, ResourceType.DASHBOARD, dashboard_id)
+    if level is None:
+        raise HttpError(404, "dashboard not found")
+    return api_response(success=True, data={"can_open": level != AccessLevel.NO_ACCESS})
 
 
 @rls_router.delete("/draft/{upload_id}/")

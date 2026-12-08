@@ -22,6 +22,8 @@ from ddpui.models.visualization import Chart
 from ddpui.core.charts import charts_service
 from ddpui.core.charts.echarts_config_generator import EChartsConfigGenerator
 from ddpui.core.charts.pivot_service import get_pivot_table_data
+from ddpui.core.rls import row_scope
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.utils.custom_logger import CustomLogger
 from ddpui.services.chart_service import (
     ChartService,
@@ -121,7 +123,9 @@ def has_schema_access(request, schema_name: str) -> bool:
     return True
 
 
-def generate_chart_render_config(chart: Chart, org_warehouse: OrgWarehouse) -> dict:
+def generate_chart_render_config(
+    chart: Chart, org_warehouse: OrgWarehouse, *, scope: RowScope
+) -> dict:
     """Generate ECharts render config from chart's extra_config"""
     logger.info(f"Generating render config for chart {chart.id}: {chart.title}")
 
@@ -137,7 +141,9 @@ def generate_chart_render_config(chart: Chart, org_warehouse: OrgWarehouse) -> d
         payload = charts_service.build_chart_data_payload(config)
 
         # Use the common function to generate config and data
-        result = generate_chart_data_and_config(payload, org_warehouse, chart_id=chart.id)
+        result = generate_chart_data_and_config(
+            payload, org_warehouse, chart_id=chart.id, scope=scope
+        )
         return result.get("echarts_config", {})
 
     except Exception as e:
@@ -145,7 +151,9 @@ def generate_chart_render_config(chart: Chart, org_warehouse: OrgWarehouse) -> d
         return {}
 
 
-def generate_chart_data_and_config(payload: ChartDataPayload, org_warehouse, chart_id=None) -> dict:
+def generate_chart_data_and_config(
+    payload: ChartDataPayload, org_warehouse, chart_id=None, *, scope: RowScope
+) -> dict:
     """Generate chart data and ECharts config from payload"""
     chart_id_str = f"chart {chart_id}" if chart_id else "chart"
 
@@ -153,12 +161,12 @@ def generate_chart_data_and_config(payload: ChartDataPayload, org_warehouse, cha
 
     # Handle maps differently
     if payload.chart_type == "map":
-        return generate_map_data_and_config(payload, org_warehouse, chart_id)
+        return generate_map_data_and_config(payload, org_warehouse, chart_id, scope=scope)
 
     # Handle pivot tables — completely separate pipeline with ROLLUP and rotation.
     # Short-circuit before the generic build/execute so the query runs only once.
     if payload.chart_type == "pivot_table":
-        pivot_data = get_pivot_table_data(org_warehouse, payload)
+        pivot_data = get_pivot_table_data(org_warehouse, payload, scope=scope)
         logger.info(f"Successfully generated pivot table data for {chart_id_str}")
         return {"data": pivot_data, "echarts_config": {}}
 
@@ -166,7 +174,7 @@ def generate_chart_data_and_config(payload: ChartDataPayload, org_warehouse, cha
     warehouse = charts_service.get_warehouse_client(org_warehouse)
 
     # Build query
-    query_builder = charts_service.build_chart_query(payload, org_warehouse)
+    query_builder = charts_service.build_chart_query(payload, org_warehouse, scope=scope)
     logger.debug(f"Query built for {chart_id_str}: {query_builder}")
 
     execute_payload = ExecuteChartQuery(
@@ -220,7 +228,9 @@ def generate_chart_data_and_config(payload: ChartDataPayload, org_warehouse, cha
     return {"data": chart_data, "echarts_config": echarts_config}
 
 
-def generate_map_data_and_config(payload: ChartDataPayload, org_warehouse, chart_id=None) -> dict:
+def generate_map_data_and_config(
+    payload: ChartDataPayload, org_warehouse, chart_id=None, *, scope: RowScope
+) -> dict:
     """Generate map data and ECharts config from payload"""
     chart_id_str = f"map {chart_id}" if chart_id else "map"
 
@@ -239,7 +249,7 @@ def generate_map_data_and_config(payload: ChartDataPayload, org_warehouse, chart
 
     # Get warehouse client and build query
     warehouse = charts_service.get_warehouse_client(org_warehouse)
-    query_builder = build_map_query(payload, org_warehouse=org_warehouse)
+    query_builder = build_map_query(payload, org_warehouse=org_warehouse, scope=scope)
 
     # Execute query
     logger.info(f"Executing map query for {chart_id_str}")
@@ -429,7 +439,11 @@ def get_map_data_overlay(request, payload: MapDataOverlayPayload):
             )
 
         result = charts_service.execute_map_data_overlay(
-            payload, org_warehouse, warehouse_client, resolved_dashboard_filters
+            payload,
+            org_warehouse,
+            warehouse_client,
+            resolved_dashboard_filters,
+            scope=row_scope.for_request(request),
         )
 
         logger.info(f"Map data overlay query returned {result['count']} rows")
@@ -473,7 +487,9 @@ def get_chart_data(request, payload: ChartDataPayload):
 
     # Use the common function to generate data and config
     try:
-        result = generate_chart_data_and_config(payload, org_warehouse)
+        result = generate_chart_data_and_config(
+            payload, org_warehouse, scope=row_scope.for_request(request)
+        )
         return ChartDataResponse(data=result["data"], echarts_config=result["echarts_config"])
     except ValueError as e:
         logger.error(f"ValueError generating chart data: {str(e)}")
@@ -561,7 +577,7 @@ def get_chart_data_preview(
         # Get table preview using the same query builder as chart data
         # This ensures preview shows exactly what will be used for the chart
         preview_data = charts_service.get_chart_data_table_preview(
-            org_warehouse, modified_payload, page, limit
+            org_warehouse, modified_payload, page, limit, scope=row_scope.for_request(request)
         )
 
         logger.info(f"Preview data keys: {list(preview_data.keys())}")
@@ -656,7 +672,9 @@ def get_chart_data_preview_total_rows(
     )
 
     # Get total rows using the same query builder as chart data
-    total_rows = charts_service.get_chart_data_total_rows(org_warehouse, modified_payload)
+    total_rows = charts_service.get_chart_data_total_rows(
+        org_warehouse, modified_payload, scope=row_scope.for_request(request)
+    )
 
     return total_rows
 
@@ -796,7 +814,9 @@ def generate_map_chart_data(request, payload: ChartDataPayload):
     warehouse = charts_service.get_warehouse_client(org_warehouse)
 
     # Build query using existing service
-    query_builder = build_map_query(payload, org_warehouse=org_warehouse)
+    query_builder = build_map_query(
+        payload, org_warehouse=org_warehouse, scope=row_scope.for_request(request)
+    )
 
     # Execute query using existing service method
     logger.info(f"Executing map query for geojson_id: {geojson_id}")
@@ -831,7 +851,9 @@ def generate_map_chart_data(request, payload: ChartDataPayload):
     }
 
 
-def stream_chart_data_csv(org_warehouse, payload: ChartDataPayload, page_size=5000):
+def stream_chart_data_csv(
+    org_warehouse, payload: ChartDataPayload, page_size=5000, *, scope: RowScope
+):
     """
     Common function to stream chart data as CSV
 
@@ -852,7 +874,7 @@ def stream_chart_data_csv(org_warehouse, payload: ChartDataPayload, page_size=50
     try:
         # Fetch first page
         preview_data = charts_service.get_chart_data_table_preview(
-            org_warehouse, payload, page=page, limit=page_size
+            org_warehouse, payload, page=page, limit=page_size, scope=scope
         )
         data = preview_data["data"]
         columns = preview_data["columns"]
@@ -885,7 +907,7 @@ def stream_chart_data_csv(org_warehouse, payload: ChartDataPayload, page_size=50
             # Fetch next page
             page += 1
             preview_data = charts_service.get_chart_data_table_preview(
-                org_warehouse, payload, page=page, limit=page_size
+                org_warehouse, payload, page=page, limit=page_size, scope=scope
             )
             data = preview_data["data"]
 
@@ -950,9 +972,10 @@ def download_chart_data_csv(
         resource_fields={"format": "csv"},
     )
 
-    # Stream response using common function
+    # scope resolved now, while the request is still available
+    scope = row_scope.for_request(request)
     response = StreamingHttpResponse(
-        stream_chart_data_csv(org_warehouse, payload, page_size=5000),
+        stream_chart_data_csv(org_warehouse, payload, page_size=5000, scope=scope),
         content_type="application/octet-stream",
     )
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
@@ -1048,7 +1071,9 @@ def get_chart_data_by_id(request, chart_id: int, dashboard_filters: Optional[str
 
     # Use the common function to generate data and config
     try:
-        result = generate_chart_data_and_config(payload, org_warehouse, chart_id=chart.id)
+        result = generate_chart_data_and_config(
+            payload, org_warehouse, chart_id=chart.id, scope=row_scope.for_request(request)
+        )
         return ChartDataResponse(data=result["data"], echarts_config=result["echarts_config"])
     except ValueError as e:
         raise HttpError(400, str(e))

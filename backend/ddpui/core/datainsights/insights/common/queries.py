@@ -13,6 +13,7 @@ from ddpui.core.datainsights.insights.insight_interface import (
     ColInsight,
     TranslateColDataType,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.utils.helpers import hash_dict, convert_to_standard_types
 
 
@@ -82,7 +83,7 @@ class BaseDataStats(ColInsight):
                     func.min(col_clause).label(f"minVal_{col.name}"),
                 )
 
-        return query.fetch_from(self.db_table, self.db_schema).build()
+        return query.fetch_from(self.db_table, self.db_schema, UNRESTRICTED).build()
 
     def parse_results(self, result: list[dict]):
         """

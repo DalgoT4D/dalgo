@@ -76,7 +76,9 @@ def _deliver_email(*, to_email: str, subject: str, plain_body: str, html_body: s
         }
 
 
-def notify_alert_recipients(alert: Alert, *, subject: str, body: str) -> list:
+def notify_alert_recipients(
+    alert: Alert, *, subject: str, body: str, recipients: Optional[list] = None
+) -> list:
     """Dispatch the email leg of an alert to its recipient list.
 
     Handles three recipient types — orguser, external, user_group — and
@@ -89,7 +91,9 @@ def notify_alert_recipients(alert: Alert, *, subject: str, body: str) -> list:
     """
     deliveries: list = []
     plain_body, html_body = render_alert_email(alert, body)
-    recipients = alert.recipients or []
+    # a row access group passes its own recipients; otherwise everyone on the alert
+    if recipients is None:
+        recipients = alert.recipients or []
 
     # ── Bulk-resolve orguser IDs → emails ──────────────────────────────────
     orguser_ids = [r["orguser_id"] for r in recipients if r.get("type") == "orguser"]

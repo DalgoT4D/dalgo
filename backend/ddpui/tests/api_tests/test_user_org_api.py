@@ -169,6 +169,7 @@ def orguserwithoutorg(authuser):
 def mock_request(orguser: OrgUser = None):
     mock_request = Mock()
     mock_request.orguser = orguser
+    mock_request.headers = {}
     mock_request.permissions = []
     if orguser and orguser.new_role:
         permission_slugs = RolePermission.objects.filter(role=orguser.new_role).values_list(
