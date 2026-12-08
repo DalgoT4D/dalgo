@@ -78,5 +78,4 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 ## Open items
 
 - Migration `0194`: should orgs whose Analyst floor is `no_access` be raised to `view`? (They'd get 400 on their next Save.)
-- Members can see all alerts (`can_view_alerts`); their history shows only runs over their own rows. Decide after team discussion whether Members should see only alerts they receive.
 - Review check 12 (dashboards Members can open that use unfiltered tables) and upload as a Celery task with progress: not assigned to a PR yet.
