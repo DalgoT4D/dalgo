@@ -23,22 +23,21 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] **4** Refuse Edit shares to Members (user + Member invite) in `resource_share.py` (§6.4)
 - [x] **4** Members can't request Edit (`access_api.py`, `request-access-dialog.tsx`, `request-edit-pill.tsx`)
 - [x] **4** Share modal offers View only for Members (`components/ui/share-modal.tsx`)
-- [~] **5** `migrate_member_content` command with `--dry-run` and `--org` (§6.5)
+- [~] **5** (PR3) `migrate_member_content` command with `--dry-run` and `--org` (§6.5)
 
 ## M2 — Row access core (§5.1–5.3, §5.9)
 
 - [x] Models `OrgRlsSheet` (with `file_name`; table `org_rls_sheet`) + `OrgRls` (one person's rule, orguser or email; FK `sheet`; table `org_rls`) + migration `0195_org_rls` (§5.1; renamed from OrgAccessListUpload/OrgAccessListRow)
 - [x] `OrgPreferences.row_access_enabled` + migration `0196_org_preferences_row_access_enabled` (§5.2)
 - [x] `ROW_ACCESS` feature flag (`feature_flags.py`)
-- [~] `row_scope.py`: `RowScope`, `UNRESTRICTED`, `row_access_on`, `resolve_for_orguser`, `resolve_as_member`, `for_request`, `preview_headers` (§5.2) — all but `preview_headers` (Task 9)
+- [x] `row_scope.py`: `RowScope`, `UNRESTRICTED`, `row_access_on`, `resolve_for_orguser`, `resolve_as_member`, `resolve_for_external`, `for_request`, `preview_headers` (§5.2)
 - [x] Exceptions: `DraftExistsError`, `DraftNotCurrentError`, `PreviewUserNotFoundError` (§5.2)
 - [x] `build_condition` + `condition_for` + `coerce` (§5.3)
 - [x] Schema cache: `table_columns` in Redis, 10 min (§5.3)
 - [x] Clear the org's column cache on flow-run completion and on sheet upload/save
 - [x] `fetch_from(table, schema, scope)` with required `scope` (§5.3)
-- [~] Pass `scope` through every route and service on the data path (§5.2 table) — charts, maps, pivots, KPIs, metrics, filter values done; reports still `UNRESTRICTED` (Task 7), alerts per recipient in PR3
+- [x] Pass `scope` through every route and service on the data path (§5.2 table) — charts, maps, pivots, KPIs, metrics, filter values, reports on screen, alerts. Report PDF still all rows (M5, PR3)
 - [x] CSV download: scope created before `StreamingHttpResponse` (§5.2)
-- [ ] Table guard `require_viewable_table` on payload routes (§5.9)
 - [x] Invite backfill in `accept_invitation_v1`: email rows → orguser (§5.1 rule 4)
 
 ## M3 — Upload, review, preview, save (§5.4–5.8, §5.15)
@@ -48,37 +47,36 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Save and Discard (§5.7) — incl. invites on Save (pending invites skipped; existing Dalgo users added and linked at once)
 - [x] Template download (§5.8) — live rows + blank Member rows. No column picker / `/columns/` (decided: the Admin types the column names into the CSV)
 - [~] Row access page: draft bar, Save/Discard, review panel, saved list, blocking errors (§7.1)
-- [ ] Preview: headers, `previewed` flag, preview endpoints, everyone-at-once (§5.6)
-- [ ] Save (conditional, rollback, invites on commit) and Discard (§5.7)
-- [ ] Template download (§5.8)
-- [ ] `rls_api.py` router + `can_manage_row_access` permission; switch check on every endpoint (§5.15, §5.2)
+- [x] Preview: headers (Admins only), preview page, dashboard check (§5.6) — `previewed` flag removed (a first list no longer needs a preview); everyone-at-once table cut
 - [x] Switch endpoint `PUT /api/orgpreferences/row-access` + `row_access_enabled` in `GET /api/orgpreferences/`; permission `can_manage_row_access` (super-admin, admin) in seed (§5.2)
 
 ## M4 — Webapp (§7)
 
-- [~] Row access tab: switch, status with file name, upload, review flow, draft bar, column-change warning (§7.1) — tab + switch done (flag + `can_manage_row_access` gated, confirm on turn-off); Upload/Template buttons shown disabled until M3
-- [ ] Preview mode: picker, URL params, headers, banner (§7.2)
-- [ ] Locked dashboard filters for Members (§7.3)
-- [ ] Empty state, chart-builder note, Member UI hiding, sharing modal warning (§7.4)
-- [ ] Playwright E2E `row-access.spec.ts` (§10)
+- [x] Row access tab: switch, status with file name, upload, review flow, summary popups, draft bar, discard confirm (§7.1)
+- [x] Preview mode: eye icon in the member list, dashboard picker, preview page with banner, headers (§7.2)
+- [ ] (PR3) Dashboard filters for Members: clear a saved default outside the Member's values (§7.3) — dropdowns already show only their values
+- [ ] (PR3) Empty state "No data for your access", chart-builder note, Member UI hiding (§7.4)
+- [ ] (PR3) Column-change warning on the Row access page (§7.1, §5.13) — confirm it's in v1
+- [ ] (PR3) Playwright E2E `row-access.spec.ts` (§10)
 
 ## M5 — Reports, alerts, public links (§5.11, §5.12, §5.14)
 
-- [ ] PDF export: Redis scope token for Members, `needs_pdf_scope`, `from_pdf_token`, scope on public report routes (§5.11)
-- [ ] Report data routes use `for_request` (§5.11)
-- [ ] Alerts per recipient scope: `group_recipients_by_scope`, `resolve_for_external`, `compute(..., scope)`, `notify_alert_recipients(recipients=)`, `scope_label` on `AlertLog` (§5.12)
-- [ ] Public-link warning: `uses_filtered_tables` in sharing modal data (§5.14)
+- [ ] (PR3) PDF export, download and email: Redis scope token for Members, `needs_pdf_scope`, `from_pdf_token`, scope on public report routes (§5.11) — renders all rows until then
+- [x] Report data routes use `for_request`; frozen KPI periods/RAG status no longer sent (§5.11)
+- [x] Alerts per recipient scope: `group_recipients_by_scope`, `resolve_for_external`, `compute(..., scope)`, `notify_alert_recipients(recipients=)` (§5.12) — scope saved in the AlertLog snapshot instead of a `scope_label` column; history shows each viewer only runs over their rows; Slack posts all rows
+- [ ] (PR3) Public-link warning: `uses_filtered_tables` in sharing modal data (§5.14)
 
 ## M6 — Launch gate (§8)
 
-- [ ] Launch-gate route tests as scoped Member (§8 table)
-- [ ] Route inventory test
-- [ ] Performance check on ATECF-sized data (§9)
-- [ ] User docs in `docs/`
+- [ ] (PR3) Launch-gate route tests as scoped Member (§8 table)
+- [ ] (PR3) Route inventory test
+- [ ] (PR3) Performance check on ATECF-sized data (§9)
+- [ ] (PR3) User docs in `docs/`
 
 ---
 
 ## Open items
 
 - Migration `0194`: should orgs whose Analyst floor is `no_access` be raised to `view`? (They'd get 400 on their next Save.)
-- Members can see all alerts and their history (`can_view_alerts`); decide after team discussion.
+- Members can see all alerts (`can_view_alerts`); their history shows only runs over their own rows. Decide after team discussion whether Members should see only alerts they receive.
+- Review check 12 (dashboards Members can open that use unfiltered tables) and upload as a Celery task with progress: not assigned to a PR yet.
