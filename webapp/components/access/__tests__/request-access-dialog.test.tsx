@@ -55,6 +55,23 @@ describe('RequestAccessDialog', () => {
     expect(screen.getByRole('combobox')).not.toBeDisabled();
   });
 
+  it('offers only View when canRequestEdit is false (Members)', async () => {
+    const user = userEvent.setup();
+    render(
+      <RequestAccessDialog
+        rtype="dashboard"
+        resourceId={1}
+        canRequestEdit={false}
+        isOpen
+        onClose={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole('combobox'));
+    expect(screen.getByRole('option', { name: 'View' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
   it('submits the requested level + note and fires the callbacks', async () => {
     const user = userEvent.setup();
     const onClose = jest.fn();

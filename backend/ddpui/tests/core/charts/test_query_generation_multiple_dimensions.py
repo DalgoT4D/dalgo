@@ -17,6 +17,7 @@ from sqlalchemy import text
 from django.contrib.auth.models import User
 from ddpui.core.charts import charts_service, maps_service
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.schemas.chart_schemas import ChartDataPayload, ChartMetric
 from ddpui.models.org import Org, OrgWarehouse
 from ddpui.models.org_user import OrgUser
@@ -41,7 +42,9 @@ class TestQueryGenerationMultipleDimensions:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         # Get the compiled SQL query
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
@@ -84,7 +87,9 @@ class TestQueryGenerationMultipleDimensions:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
         print(f"\n=== TEST: test_query_three_dimensions_two_metrics ===")
@@ -127,7 +132,9 @@ class TestQueryGenerationMultipleDimensions:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
         print(f"\n=== TEST: test_query_four_dimensions_three_metrics ===")
@@ -174,7 +181,9 @@ class TestQueryGenerationMultipleDimensions:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
         print(f"\n=== TEST: test_query_dimensions_only_no_metrics ===")
@@ -210,7 +219,7 @@ class TestQueryBuilderMultipleDimensions:
         mock_warehouse.wtype = "postgres"
 
         query_builder = AggQueryBuilder()
-        query_builder.fetch_from(payload.table_name, payload.schema_name)
+        query_builder.fetch_from(payload.table_name, payload.schema_name, UNRESTRICTED)
 
         result = charts_service.build_multi_metric_query(payload, query_builder, mock_warehouse)
 
@@ -245,7 +254,9 @@ class TestQueryBuilderMultipleDimensions:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         # Verify query builder has columns with labels
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
@@ -274,7 +285,9 @@ class TestQueryGenerationEdgeCases:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
         print(f"\n=== TEST: test_query_filters_empty_dimensions ===")
@@ -301,7 +314,9 @@ class TestQueryGenerationEdgeCases:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
         print(f"\n=== TEST: test_query_with_time_grain_and_multiple_dimensions ===")
@@ -351,7 +366,9 @@ class TestQueryColumnOrdering:
         mock_warehouse = MagicMock(spec=OrgWarehouse)
         mock_warehouse.wtype = "postgres"
 
-        query_builder = charts_service.build_chart_query(payload, mock_warehouse)
+        query_builder = charts_service.build_chart_query(
+            payload, mock_warehouse, scope=UNRESTRICTED
+        )
 
         compiled_query = str(query_builder.build().compile(compile_kwargs={"literal_binds": True}))
         print(f"\n=== TEST: test_dimensions_before_metrics_in_select ===")
@@ -469,7 +486,9 @@ class TestMetricKindsPerChartType:
                 value_column="population",
                 metrics=metrics,
             )
-            return maps_service.build_map_query(payload, org_warehouse=warehouse)
+            return maps_service.build_map_query(
+                payload, org_warehouse=warehouse, scope=UNRESTRICTED
+            )
 
         kwargs = dict(
             chart_type=chart_type,
@@ -482,7 +501,9 @@ class TestMetricKindsPerChartType:
         elif chart_type != "number":  # number has no dimension
             kwargs["dimension_col"] = "state_name"
 
-        return charts_service.build_chart_query(ChartDataPayload(**kwargs), warehouse)
+        return charts_service.build_chart_query(
+            ChartDataPayload(**kwargs), warehouse, scope=UNRESTRICTED
+        )
 
     @pytest.mark.parametrize("metric_kind", METRIC_KINDS)
     @pytest.mark.parametrize("chart_type", CHART_TYPES)

@@ -15,7 +15,7 @@ Tests:
 import os
 import django
 from datetime import date
-from unittest.mock import patch, MagicMock
+from unittest.mock import ANY, patch, MagicMock
 import pytest
 from ninja.errors import HttpError
 
@@ -977,7 +977,7 @@ class TestGetReportMapData:
             "count": 1,
             "is_valid": True,
         }
-        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None)
+        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None, scope=ANY)
 
     @patch("ddpui.api.report_api.ReportService.get_report_map_data")
     def test_passes_parsed_dashboard_filters(self, mock_service, orguser, sample_snapshot, seed_db):
@@ -992,7 +992,7 @@ class TestGetReportMapData:
         )
 
         mock_service.assert_called_once_with(
-            sample_snapshot.id, 1, orguser.org, {"5": "2025-01-15"}
+            sample_snapshot.id, 1, orguser.org, {"5": "2025-01-15"}, scope=ANY
         )
 
     @patch("ddpui.api.report_api.ReportService.get_report_map_data")
@@ -1009,7 +1009,7 @@ class TestGetReportMapData:
             dashboard_filters="not-json",
         )
 
-        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None)
+        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None, scope=ANY)
 
     @patch("ddpui.api.report_api.ReportService.get_report_map_data")
     def test_snapshot_not_found_returns_404(self, mock_service, orguser, sample_snapshot, seed_db):
@@ -1046,7 +1046,9 @@ class TestGetReportTableData:
         assert response.columns == ["region"]
         assert response.data == [{"region": "Karnataka"}]
         assert response.total_rows == 1
-        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, 0, 100, None)
+        mock_service.assert_called_once_with(
+            sample_snapshot.id, 1, orguser.org, 0, 100, None, scope=ANY
+        )
 
     @patch("ddpui.api.report_api.ReportService.get_report_table_data")
     def test_passes_page_limit_and_parsed_filters(
@@ -1065,7 +1067,7 @@ class TestGetReportTableData:
         )
 
         mock_service.assert_called_once_with(
-            sample_snapshot.id, 1, orguser.org, 2, 25, {"5": "2025-01-15"}
+            sample_snapshot.id, 1, orguser.org, 2, 25, {"5": "2025-01-15"}, scope=ANY
         )
 
     @patch("ddpui.api.report_api.ReportService.get_report_table_data")
@@ -1084,7 +1086,9 @@ class TestGetReportTableData:
             dashboard_filters="[1,2,3]",
         )
 
-        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, 0, 100, None)
+        mock_service.assert_called_once_with(
+            sample_snapshot.id, 1, orguser.org, 0, 100, None, scope=ANY
+        )
 
     @patch("ddpui.api.report_api.ReportService.get_report_table_data")
     def test_snapshot_not_found_returns_404(self, mock_service, orguser, sample_snapshot, seed_db):
@@ -1112,7 +1116,7 @@ class TestGetReportTableTotalRows:
         response = get_report_table_total_rows(request, snapshot_id=sample_snapshot.id, chart_id=1)
 
         assert response == 42
-        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None)
+        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None, scope=ANY)
 
     @patch("ddpui.api.report_api.ReportService.get_report_table_total_rows")
     def test_passes_parsed_dashboard_filters(self, mock_service, orguser, sample_snapshot, seed_db):
@@ -1127,7 +1131,7 @@ class TestGetReportTableTotalRows:
         )
 
         mock_service.assert_called_once_with(
-            sample_snapshot.id, 1, orguser.org, {"5": "2025-01-15"}
+            sample_snapshot.id, 1, orguser.org, {"5": "2025-01-15"}, scope=ANY
         )
 
     @patch("ddpui.api.report_api.ReportService.get_report_table_total_rows")
@@ -1144,7 +1148,7 @@ class TestGetReportTableTotalRows:
             dashboard_filters="[1,2,3]",
         )
 
-        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None)
+        mock_service.assert_called_once_with(sample_snapshot.id, 1, orguser.org, None, scope=ANY)
 
     @patch("ddpui.api.report_api.ReportService.get_report_table_total_rows")
     def test_snapshot_not_found_returns_404(self, mock_service, orguser, sample_snapshot, seed_db):

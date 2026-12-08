@@ -21,6 +21,7 @@ from ddpui.core.reports.exceptions import (
 )
 from ddpui.core.reports.pdf_export_service import PdfExportService
 from ddpui.core.reports.report_service import ReportService
+from ddpui.core.rls import row_scope
 from ddpui.models.org_user import OrgUser
 from ddpui.models.resource_share import AccessLevel, AccessRequest, ResourceShare, ResourceType
 from ddpui.schemas.chart_schemas import (
@@ -160,7 +161,7 @@ def get_report_chart_data(
                 logger.error(f"Invalid dashboard_filters JSON: {dashboard_filters}")
 
         result = ReportService.get_report_chart_data(
-            snapshot_id, chart_id, orguser.org, parsed_filters
+            snapshot_id, chart_id, orguser.org, parsed_filters, scope=row_scope.for_request(request)
         )
         return ChartDataResponse(data=result["data"], echarts_config=result["echarts_config"])
     except SnapshotNotFoundError as err:
@@ -190,7 +191,11 @@ def get_report_kpi_data(
                 logger.error(f"Invalid dashboard_filters JSON: {dashboard_filters}")
 
         result = ReportService.get_report_kpi_data(
-            snapshot_id, kpi_id, orguser.org, dashboard_filters=parsed_filters
+            snapshot_id,
+            kpi_id,
+            orguser.org,
+            dashboard_filters=parsed_filters,
+            scope=row_scope.for_request(request),
         )
         return ChartDataResponse(data=result["data"], echarts_config=result["echarts_config"])
     except SnapshotNotFoundError as err:
@@ -223,7 +228,7 @@ def get_report_map_data(
                 logger.error(f"Invalid dashboard_filters JSON: {dashboard_filters}")
 
         result = ReportService.get_report_map_data(
-            snapshot_id, chart_id, orguser.org, parsed_filters
+            snapshot_id, chart_id, orguser.org, parsed_filters, scope=row_scope.for_request(request)
         )
         return {**result, "is_valid": True}
     except SnapshotNotFoundError as err:
@@ -263,7 +268,13 @@ def get_report_table_data(
                 parsed_filters = None
 
         result = ReportService.get_report_table_data(
-            snapshot_id, chart_id, orguser.org, page, limit, parsed_filters
+            snapshot_id,
+            chart_id,
+            orguser.org,
+            page,
+            limit,
+            parsed_filters,
+            scope=row_scope.for_request(request),
         )
         return DataPreviewResponse(
             columns=result.get("columns", []),
@@ -312,7 +323,7 @@ def get_report_table_total_rows(
                 parsed_filters = None
 
         return ReportService.get_report_table_total_rows(
-            snapshot_id, chart_id, orguser.org, parsed_filters
+            snapshot_id, chart_id, orguser.org, parsed_filters, scope=row_scope.for_request(request)
         )
     except SnapshotNotFoundError as err:
         raise HttpError(404, str(err)) from err

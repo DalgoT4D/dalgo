@@ -5,6 +5,7 @@ from sqlalchemy import column
 from ddpui.core import dbtautomation_service
 from ddpui.core.charts.charts_service import execute_query
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.utils.custom_logger import CustomLogger
 from ddpui.utils.helpers import convert_to_standard_types
 from ddpui.models.org import OrgWarehouse
@@ -90,7 +91,7 @@ def get_table_columns(warehouse_client, org_warehouse, schema_name, table_name):
         query_builder.add_column(column("column_name"))
         query_builder.add_column(column("data_type"))
         query_builder.add_column(column("is_nullable"))
-        query_builder.fetch_from("columns", "information_schema")
+        query_builder.fetch_from("columns", "information_schema", UNRESTRICTED)
         query_builder.where_clause(column("table_schema") == schema_name)
         query_builder.where_clause(column("table_name") == table_name)
         query_builder.order_cols_by([("ordinal_position", "asc")])
@@ -101,6 +102,7 @@ def get_table_columns(warehouse_client, org_warehouse, schema_name, table_name):
         query_builder.fetch_from(
             "COLUMNS",
             f"{org_warehouse.bq_location}.{schema_name}.INFORMATION_SCHEMA",
+            UNRESTRICTED,
         )
         query_builder.where_clause(column("table_name") == table_name)
         query_builder.order_cols_by([("ordinal_position", "asc")])
