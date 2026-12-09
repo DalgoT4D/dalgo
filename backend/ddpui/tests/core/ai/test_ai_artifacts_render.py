@@ -20,6 +20,7 @@ django.setup()
 from ddpui.api.charts_api import get_chart_data_by_id
 from ddpui.core.kpi.kpi_service import KPIService
 from ddpui.core.reports.report_service import ReportService
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.models.dashboard import Dashboard
 from ddpui.models.metric import Metric
 from ddpui.models.org import OrgWarehouse
@@ -100,7 +101,7 @@ def test_ai_chart_renders_on_dashboard(orguser, org_warehouse, seed_db, chart_ty
     ), patch(f"{CHARTS_SERVICE}.build_chart_query"), patch(
         f"{CHARTS_SERVICE}.execute_chart_query", return_value=WAREHOUSE_ROWS[chart_type]
     ):
-        response = get_chart_data_by_id(mock_request(orguser), chart.id)
+        response = get_chart_data_by_id(mock_request(orguser), chart_id=chart.id)
 
     assert response.echarts_config
 
@@ -139,7 +140,9 @@ def test_ai_chart_renders_in_report(orguser, org_warehouse, seed_db, chart_type)
     with patch(f"{CHARTS_SERVICE}.get_warehouse_client"), patch(
         f"{CHARTS_SERVICE}.build_chart_query"
     ), patch(f"{CHARTS_SERVICE}.execute_chart_query", return_value=WAREHOUSE_ROWS[chart_type]):
-        result = ReportService.get_report_chart_data(snapshot.id, chart.id, orguser.org)
+        result = ReportService.get_report_chart_data(
+            snapshot.id, chart.id, orguser.org, scope=UNRESTRICTED
+        )
 
     assert result["echarts_config"]
 
@@ -177,7 +180,9 @@ PERIODS = [{"period": "2025-01", "value": 30}]
 
 def test_ai_kpi_renders_live(orguser, org_warehouse, ai_kpi):
     with patch.object(KPIService, "_compute_trend", return_value=PERIODS):
-        result = KPIService.compute_kpi_data(KPIService.kpi_to_response(ai_kpi), orguser.org)
+        result = KPIService.compute_kpi_data(
+            KPIService.kpi_to_response(ai_kpi), orguser.org, scope=UNRESTRICTED
+        )
 
     assert result["data"]["current_value"] == 30
     assert result["data"]["customizations"] is None
@@ -189,6 +194,8 @@ def test_ai_kpi_renders_in_report(orguser, org_warehouse, ai_kpi):
     )
     with patch.object(KPIService, "_compute_trend", return_value=PERIODS):
         snapshot = snapshot_of(orguser, dashboard)
-        result = ReportService.get_report_kpi_data(snapshot.id, ai_kpi.id, orguser.org)
+        result = ReportService.get_report_kpi_data(
+            snapshot.id, ai_kpi.id, orguser.org, scope=UNRESTRICTED
+        )
 
     assert result["data"]["current_value"] == 30

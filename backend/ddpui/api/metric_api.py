@@ -23,6 +23,7 @@ from ddpui.core.metric.metric_service import (
     MetricDeleteBlockedError,
     MetricPermissionError,
 )
+from ddpui.core.rls import row_scope
 from ddpui.utils.custom_logger import CustomLogger
 from ddpui.utils.response_wrapper import api_response
 from ddpui.core.audit_log_service import create_audit_log
@@ -257,7 +258,9 @@ def preview_metric(request, metric_id: int):
     orguser: OrgUser = request.orguser
 
     try:
-        result = MetricService.preview_metric_value(metric_id, orguser.org)
+        result = MetricService.preview_metric_value(
+            metric_id, orguser.org, scope=row_scope.for_request(request)
+        )
     except MetricNotFoundError:
         raise HttpError(404, "Metric not found") from None
 

@@ -195,7 +195,7 @@ class TestSendReportEmailTask:
             recipient_emails=["a@test.com", "b@test.com"],
         )
 
-        mock_generate_pdf.assert_called_once_with(snapshot.id, "token123")
+        mock_generate_pdf.assert_called_once_with(snapshot.id, "token123", render_as=None)
         assert mock_send_email.call_count == 2
 
         first_call = mock_send_email.call_args_list[0]

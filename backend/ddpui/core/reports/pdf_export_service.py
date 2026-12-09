@@ -10,6 +10,7 @@ import requests as http_requests
 from django.conf import settings
 from playwright.sync_api import sync_playwright
 
+from ddpui.core.rls.constants import PDF_RENDER_AS_HEADER
 from ddpui.utils.custom_logger import CustomLogger
 
 logger = CustomLogger("ddpui.core.reports.pdf_export")
@@ -31,6 +32,8 @@ class PdfExportService:
         snapshot_id: int,
         share_token: str,
         dashboard_filters: Optional[Dict[str, Any]] = None,
+        *,
+        render_as: Optional[str],
     ) -> bytes:
         """Generate a PDF of a report snapshot.
 
@@ -46,6 +49,8 @@ class PdfExportService:
                 viewer currently has applied, so the PDF reflects that instead
                 of always the configured defaults. None for the scheduled/
                 emailed export path, which has no live viewer/filter state.
+            render_as: Who the PDF is for under row access (an orguser id or
+                "external"); None renders all rows. Required so no caller forgets it.
 
         Returns:
             PDF contents as bytes
@@ -95,6 +100,9 @@ class PdfExportService:
 
                 def _inject_render_secret(route):
                     headers = {**route.request.headers, "x-render-secret": render_secret}
+                    # the public report routes use this person's rows (trusted with the secret only)
+                    if render_as:
+                        headers[PDF_RENDER_AS_HEADER.lower()] = render_as
                     route.continue_(headers=headers)
 
                 page.route("**/*", _inject_render_secret)

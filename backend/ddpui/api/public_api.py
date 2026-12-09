@@ -45,6 +45,8 @@ from ddpui.core.charts.charts_service import (
 )
 from ddpui.services.dashboard_service import get_value_filter_options_with_fallback
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls import row_scope
+from ddpui.core.rls.row_scope import UNRESTRICTED, RowScope
 from ddpui.core.reports.report_service import ReportService
 from ddpui.core.kpi.kpi_service import KPIService
 from ddpui.core.kpi.exceptions import KPINotFoundError
@@ -305,7 +307,9 @@ def get_public_chart_data(request, token: str, chart_id: int):
         payload = charts_service.build_chart_data_payload(config, resolved_dashboard_filters)
 
         # Generate chart data and config using exact same function as authenticated API
-        chart_data = generate_chart_data_and_config(payload, org_warehouse, chart_id)
+        chart_data = generate_chart_data_and_config(
+            payload, org_warehouse, chart_id, scope=UNRESTRICTED
+        )
 
         # Build response with same structure as authenticated API + public fields
         response_data = {
@@ -329,6 +333,8 @@ def _execute_filter_preview(
     limit: int,
     constraints: Optional[List[Dict[str, Any]]] = None,  # narrows this filter
     search: Optional[str] = None,  # value filters only
+    *,
+    scope: RowScope,
 ):
     """Shared logic for executing a filter preview query against the warehouse.
 
@@ -345,6 +351,7 @@ def _execute_filter_preview(
             limit,
             constraints=constraints,
             search=search,
+            scope=scope,
         )
         options = [
             AuthFilterOptionResponse(
@@ -362,7 +369,7 @@ def _execute_filter_preview(
         query_builder.add_aggregate_column(column_name, "max", alias="max_value")
         query_builder.add_column(func.avg(cast(column(column_name), Float)).label("avg_value"))
         query_builder.add_aggregate_column(column_name, "count_distinct", alias="distinct_count")
-        query_builder.fetch_from(table_name, schema_name)
+        query_builder.fetch_from(table_name, schema_name, scope)
         query_builder.where_clause(column(column_name).isnot(None))
 
         results = execute_query(warehouse_client, query_builder)
@@ -398,7 +405,7 @@ def _execute_filter_preview(
             query_builder.add_aggregate_column(column_name, "count_distinct", alias="distinct_days")
 
         query_builder.add_aggregate_column(None, "count", alias="total_records")
-        query_builder.fetch_from(table_name, schema_name)
+        query_builder.fetch_from(table_name, schema_name, scope)
         query_builder.where_clause(column(column_name).isnot(None))
 
         results = execute_query(warehouse_client, query_builder)
@@ -454,6 +461,7 @@ def get_public_filter_preview(
             limit,
             parse_narrowing_constraints(constraints),
             search,
+            scope=UNRESTRICTED,
         )
 
     except ValueError as e:
@@ -503,6 +511,7 @@ def get_public_report_filter_preview(
             limit,
             parse_narrowing_constraints(constraints),
             search,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
 
     except ValueError as e:
@@ -598,7 +607,7 @@ def get_public_chart_data_preview(
 
         # Get table preview using same function as authenticated API with pagination
         preview_data = charts_service.get_chart_data_table_preview(
-            org_warehouse, chart_payload, page, limit
+            org_warehouse, chart_payload, page, limit, scope=UNRESTRICTED
         )
 
         return {
@@ -756,7 +765,11 @@ def get_public_map_data_overlay(request, token: str, chart_id: int):
             )
 
         result = charts_service.execute_map_data_overlay(
-            map_payload, org_warehouse, warehouse_client, resolved_dashboard_filters
+            map_payload,
+            org_warehouse,
+            warehouse_client,
+            resolved_dashboard_filters,
+            scope=UNRESTRICTED,
         )
 
         logger.info(f"Public map data overlay query returned {result['count']} rows")
@@ -951,7 +964,7 @@ def download_public_chart_data_csv(
 
         # Stream response using the same common function as authenticated endpoint
         response = StreamingHttpResponse(
-            stream_chart_data_csv(org_warehouse, payload, page_size=5000),
+            stream_chart_data_csv(org_warehouse, payload, page_size=5000, scope=UNRESTRICTED),
             content_type="application/octet-stream",
         )
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
@@ -1046,7 +1059,9 @@ def get_public_chart_data_preview_total_rows(request, token: str, chart_id: int)
         )
 
         # Get total rows using same function as authenticated API
-        total_rows = charts_service.get_chart_data_total_rows(org_warehouse, chart_payload)
+        total_rows = charts_service.get_chart_data_total_rows(
+            org_warehouse, chart_payload, scope=UNRESTRICTED
+        )
 
         return {"total_rows": total_rows, "is_valid": True}
 
@@ -1103,6 +1118,7 @@ def get_public_kpi_data(
             date_from=date_from,
             date_to=date_to,
             dashboard_filters=parsed_dashboard_filters,
+            scope=UNRESTRICTED,
         )
     except KPINotFoundError:
         return 404, PublicErrorResponse(error="KPI not found", is_valid=False)
@@ -1267,7 +1283,12 @@ def get_public_report_chart_data(request, token: str, chart_id: int):
 
         from ddpui.api.charts_api import generate_chart_data_and_config
 
-        chart_data = generate_chart_data_and_config(payload, org_warehouse, chart_id=chart_id)
+        chart_data = generate_chart_data_and_config(
+            payload,
+            org_warehouse,
+            chart_id=chart_id,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
+        )
 
         return {**chart_data, "is_valid": True}
 
@@ -1315,7 +1336,11 @@ def get_public_report_table_data(
         chart_payload = charts_service.build_chart_data_payload(config, resolved_filters)
 
         preview_data = charts_service.get_chart_data_table_preview(
-            org_warehouse, chart_payload, page, limit
+            org_warehouse,
+            chart_payload,
+            page,
+            limit,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
 
         return {
@@ -1365,7 +1390,9 @@ def get_public_report_table_total_rows(
 
         chart_payload = charts_service.build_chart_data_payload(config, resolved_filters)
 
-        total_rows = charts_service.get_chart_data_total_rows(org_warehouse, chart_payload)
+        total_rows = charts_service.get_chart_data_total_rows(
+            org_warehouse, chart_payload, scope=row_scope.for_pdf_render(request, snapshot.org)
+        )
 
         return {"total_rows": total_rows, "is_valid": True}
 
@@ -1445,7 +1472,11 @@ def get_public_report_map_data(request, token: str, chart_id: int):
             )
 
         result = charts_service.execute_map_data_overlay(
-            map_payload, org_warehouse, warehouse_client, resolved_dashboard_filters
+            map_payload,
+            org_warehouse,
+            warehouse_client,
+            resolved_dashboard_filters,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
 
         return {**result, "is_valid": True}
@@ -1496,6 +1527,7 @@ def get_public_report_kpi_data(
             kpi_id,
             snapshot.org,
             dashboard_filters=parsed_dashboard_filters,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
     except Exception as e:
         logger.error(f"Public report KPI data error for kpi {kpi_id}: {str(e)}")

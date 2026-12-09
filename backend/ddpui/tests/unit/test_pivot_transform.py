@@ -18,6 +18,7 @@ from sqlalchemy import create_engine
 from ddpui.core.charts.pivot_transform import rotate_to_pivot
 from ddpui.core.charts.charts_service import build_chart_query, metric_sql_alias
 from ddpui.core.charts.pivot_service import get_pivot_table_data
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.schemas.chart_schemas import ChartDataPayload, ChartMetric
 
 
@@ -682,7 +683,7 @@ class TestPivotSqlAliasContract:
             column_dimensions=["month", "program_type"],
             metrics=metrics,
         )
-        qb = build_chart_query(payload, _org_warehouse())
+        qb = build_chart_query(payload, _org_warehouse(), scope=UNRESTRICTED)
         compiled = str(qb.build().compile(compile_kwargs={"literal_binds": True}))
 
         # Row-dimension grouping flags (the keys _classify_row_kind / _row_key read).
@@ -712,7 +713,7 @@ class TestGetPivotTableDataPipeline:
             "ddpui.core.charts.pivot_service.get_warehouse_client",
             return_value=mock_client,
         ):
-            return get_pivot_table_data(_org_warehouse(), payload), mock_client
+            return get_pivot_table_data(_org_warehouse(), payload, scope=UNRESTRICTED), mock_client
 
     def test_single_col_pipeline_produces_expected_cells(self):
         payload = ChartDataPayload(

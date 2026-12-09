@@ -1864,61 +1864,6 @@
     },
     {
         "model": "ddpui.RolePermission",
-        "pk": 241,
-        "fields": { "role": 5, "permission": 45 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 242,
-        "fields": { "role": 5, "permission": 6 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 243,
-        "fields": { "role": 5, "permission": 69 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 244,
-        "fields": { "role": 5, "permission": 66 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 245,
-        "fields": { "role": 5, "permission": 79 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 246,
-        "fields": { "role": 5, "permission": 70 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 247,
-        "fields": { "role": 5, "permission": 67 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 248,
-        "fields": { "role": 5, "permission": 80 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 249,
-        "fields": { "role": 5, "permission": 71 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 250,
-        "fields": { "role": 5, "permission": 68 }
-    },
-    {
-        "model": "ddpui.RolePermission",
-        "pk": 251,
-        "fields": { "role": 5, "permission": 81 }
-    },
-    {
-        "model": "ddpui.RolePermission",
         "pk": 252,
         "fields": { "role": 5, "permission": 72 }
     },
@@ -1962,6 +1907,22 @@
         "fields": {
             "role": 2,
             "permission": 94
+        }
+    },
+    {
+        "model": "ddpui.RolePermission",
+        "pk": 259,
+        "fields": {
+            "role": 1,
+            "permission": 95
+        }
+    },
+    {
+        "model": "ddpui.RolePermission",
+        "pk": 260,
+        "fields": {
+            "role": 2,
+            "permission": 95
         }
     }
 ]

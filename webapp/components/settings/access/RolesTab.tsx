@@ -35,12 +35,16 @@ const LEVEL_LABEL: Record<Level, string> = {
   edit: 'Create & Edit',
 };
 
+// Members are always view-only; the backend ignores any other value
+const MEMBER_FLOOR: Level = 'view';
+
 interface RoleRow {
   role: string;
   systemSummary: string;
   resources: {
     editable: boolean;
     value: Level;
+    fixedLabel?: string;
   };
 }
 
@@ -50,14 +54,12 @@ export function RolesTab() {
   const canEdit = hasPermission(PERMISSIONS.CAN_MANAGE_ACCESS_DEFAULTS);
 
   const [analystLevel, setAnalystLevel] = useState<Level>('view');
-  const [memberLevel, setMemberLevel] = useState<Level>('no_access');
   const [allowPublic, setAllowPublic] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (orgPreferences) {
       setAnalystLevel(orgPreferences.default_analyst_level);
-      setMemberLevel(orgPreferences.default_member_level);
       setAllowPublic(orgPreferences.allow_public_sharing);
     }
   }, [orgPreferences]);
@@ -65,13 +67,11 @@ export function RolesTab() {
   const hasChanges =
     !!orgPreferences &&
     (analystLevel !== orgPreferences.default_analyst_level ||
-      memberLevel !== orgPreferences.default_member_level ||
       allowPublic !== orgPreferences.allow_public_sharing);
 
   const handleReset = () => {
     if (!orgPreferences) return;
     setAnalystLevel(orgPreferences.default_analyst_level);
-    setMemberLevel(orgPreferences.default_member_level);
     setAllowPublic(orgPreferences.allow_public_sharing);
   };
 
@@ -80,7 +80,7 @@ export function RolesTab() {
     try {
       const payload: AccessDefaults = {
         default_analyst_level: analystLevel,
-        default_member_level: memberLevel,
+        default_member_level: MEMBER_FLOOR,
         allow_public_sharing: allowPublic,
       };
       await updateAccessDefaults(payload);
@@ -106,7 +106,7 @@ export function RolesTab() {
     {
       role: 'Admins',
       systemSummary: 'Full access across all datasets, pipelines and settings',
-      resources: { editable: false, value: 'edit' },
+      resources: { editable: false, value: 'edit', fixedLabel: 'Full access' },
     },
     {
       role: 'Analysts',
@@ -115,20 +115,15 @@ export function RolesTab() {
     },
     {
       role: 'Members',
-      systemSummary: 'Can query datasets & view alerts. No pipeline access.',
-      resources: { editable: true, value: memberLevel },
+      systemSummary: 'Can view dashboards, charts, KPIs and reports. Cannot create or edit.',
+      resources: { editable: false, value: MEMBER_FLOOR, fixedLabel: 'View only' },
     },
   ];
 
   const LEVEL_RANK: Record<Level, number> = { no_access: 0, view: 1, edit: 2 };
 
   const handleResourceChange = (role: string, level: Level) => {
-    if (role === 'Analysts') {
-      setAnalystLevel(level);
-      // Clamp member floor if it would exceed new analyst floor
-      if (LEVEL_RANK[memberLevel] > LEVEL_RANK[level]) setMemberLevel(level);
-    }
-    if (role === 'Members') setMemberLevel(level);
+    if (role === 'Analysts') setAnalystLevel(level);
   };
 
   return (
@@ -206,8 +201,9 @@ export function RolesTab() {
                         </SelectTrigger>
                         <SelectContent>
                           {(['edit', 'view', 'no_access'] as Level[]).map((lvl) => {
+                            // Analysts can't be set below the fixed Member floor
                             const disabled =
-                              row.role === 'Members' && LEVEL_RANK[lvl] > LEVEL_RANK[analystLevel];
+                              row.role === 'Analysts' && LEVEL_RANK[lvl] < LEVEL_RANK[MEMBER_FLOOR];
                             return (
                               <SelectItem key={lvl} value={lvl} disabled={disabled}>
                                 {LEVEL_LABEL[lvl]}
@@ -217,8 +213,11 @@ export function RolesTab() {
                         </SelectContent>
                       </Select>
                     ) : (
-                      <span className="inline-flex items-center justify-between gap-2 w-[160px] rounded-md border border-input bg-background px-3 py-2 text-sm text-gray-700 ml-auto">
-                        Full access
+                      <span
+                        className="inline-flex items-center justify-between gap-2 w-[160px] rounded-md border border-input bg-background px-3 py-2 text-sm text-gray-700 ml-auto"
+                        data-testid={`resource-fixed-${row.role.toLowerCase()}`}
+                      >
+                        {row.resources.fixedLabel}
                         <Lock className="h-3.5 w-3.5 text-gray-500" />
                       </span>
                     )}

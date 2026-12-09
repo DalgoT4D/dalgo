@@ -24,9 +24,11 @@ from ddpui.core.alerts import (
     alert_query,
     condition as condition_helpers,
     delivery as delivery_helpers,
+    recipient_scope,
     rendering,
     scheduling,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED, RowScope
 from ddpui.models.alert import Alert, AlertLog, AlertType
 from ddpui.models.org import OrgWarehouse
 from ddpui.utils.custom_logger import CustomLogger
@@ -95,8 +97,42 @@ def evaluate_alert(self, alert_id: int) -> bool:
 
 
 def _run_evaluation(alert: Alert, *, scheduled_for: datetime, evaluated_at: datetime) -> None:
-    """Core evaluation flow — extracted so it's reusable in tests."""
+    """Core evaluation flow — extracted so it's reusable in tests.
+
+    Each group of recipients with the same rows gets its own value, email and AlertLog.
+    With row access off there is one all-rows group, as before.
+    """
     org_warehouse = OrgWarehouse.objects.filter(org=alert.org).first()
+    if not org_warehouse:
+        groups = [(UNRESTRICTED, list(alert.recipients or []))]
+    else:
+        groups = recipient_scope.group_recipients_by_scope(alert)
+    # Slack posts all rows: it goes with the all-rows group, added if no recipient has all rows
+    wants_slack = "slack" in (alert.delivery_channels or []) and alert.slack_webhook_url
+    if not groups or (wants_slack and not any(scope.unrestricted for scope, _ in groups)):
+        groups.append((UNRESTRICTED, []))
+
+    for scope, recipients in groups:
+        _evaluate_group(
+            alert,
+            org_warehouse,
+            scope,
+            recipients,
+            scheduled_for=scheduled_for,
+            evaluated_at=evaluated_at,
+        )
+
+
+def _evaluate_group(
+    alert: Alert,
+    org_warehouse: OrgWarehouse | None,
+    scope: RowScope,
+    recipients: list,
+    *,
+    scheduled_for: datetime,
+    evaluated_at: datetime,
+) -> None:
+    """Query, check, deliver and log the alert for one group of recipients."""
     sql_str = ""
     value = None
     rag_status = None
@@ -106,7 +142,7 @@ def _run_evaluation(alert: Alert, *, scheduled_for: datetime, evaluated_at: date
         error = "No warehouse configured for org"
     else:
         try:
-            value, sql_str, rag_status = alert_query.compute(alert, org_warehouse)
+            value, sql_str, rag_status = alert_query.compute(alert, org_warehouse, scope)
         except Exception as e:
             logger.error(f"evaluate_alert {alert.id}: warehouse query failed: {e}")
             error = str(e)
@@ -127,7 +163,13 @@ def _run_evaluation(alert: Alert, *, scheduled_for: datetime, evaluated_at: date
     # Deliver if fired and not errored
     deliveries: list[dict] = []
     if fired:
-        deliveries = delivery_helpers.deliver_all(alert, subject=subject, body=body)
+        deliveries = delivery_helpers.deliver_all(
+            alert,
+            subject=subject,
+            body=body,
+            recipients=recipients,
+            with_slack=scope.unrestricted,
+        )
 
     # Snapshot — preserves audit-relevant config at evaluation time
     snapshot = {
@@ -136,7 +178,9 @@ def _run_evaluation(alert: Alert, *, scheduled_for: datetime, evaluated_at: date
         "metric_id": alert.metric_id,
         "kpi_id": alert.kpi_id,
         "condition": cond,
-        "recipients": list(alert.recipients or []),
+        # who this evaluation was for, and the rows it ran over
+        "recipients": list(recipients),
+        "scope": recipient_scope.log_scope(scope),
         "message_template": alert.message_template,
         # rag_status is only meaningful for KPI alerts; None otherwise. Stored
         # here (not on the row) so the log modal can paint the colored dot

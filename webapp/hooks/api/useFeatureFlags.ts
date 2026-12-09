@@ -10,6 +10,7 @@ export enum FeatureFlagKeys {
   DATA_STATISTICS = 'DATA_STATISTICS',
   REPORTS = 'REPORTS',
   CHAT_WITH_DATA = 'CHAT_WITH_DATA',
+  ROW_ACCESS = 'ROW_ACCESS',
 }
 
 interface FeatureFlags {

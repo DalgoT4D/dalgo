@@ -1,0 +1,100 @@
+// Row access (access list) API types
+
+export type ScopeValue = '*' | string[];
+
+export type ReviewKind =
+  | 'admins_on_sheet'
+  | 'members_not_on_sheet'
+  | 'will_be_invited'
+  | 'values_not_found'
+  | 'blank_cells'
+  | 'column_never_matches'
+  | 'tables_missing_column'
+  | 'sees_everything'
+  | 'values_given_to_nobody';
+
+export interface ReviewItem {
+  kind: ReviewKind;
+  count: number;
+  items: unknown[];
+}
+
+export interface AffectedDashboard {
+  id: number;
+  title: string;
+  scoped: boolean;
+}
+
+export interface ReviewResult {
+  warnings: ReviewItem[];
+  info: ReviewItem[];
+  tables: Record<string, string[]>;
+  unfiltered_tables?: string[];
+  dashboards?: AffectedDashboard[];
+  counts: { people: number; members_scoped?: number };
+}
+
+export interface AccessListRow {
+  id: number;
+  email: string;
+  joined: boolean;
+  scope_values: Record<string, ScopeValue>;
+}
+
+export interface AccessListUpload {
+  upload_id: number;
+  file_name: string;
+  scope_columns: string[];
+  review_result: ReviewResult;
+  uploaded_by: string | null;
+  uploaded_at: string;
+  saved_by: string | null;
+  saved_at: string | null;
+  rows: AccessListRow[];
+}
+
+// a saved filtered table that lost a scope column, e.g. renamed in dbt
+export interface ColumnChange {
+  table: string;
+  missing: string[];
+  still_filtered_by: string[];
+}
+
+export interface RowAccessStatus {
+  live: AccessListUpload | null;
+  draft: AccessListUpload | null;
+  column_changes?: ColumnChange[];
+}
+
+export interface BlockingError {
+  message: string;
+}
+
+export interface UploadResponse {
+  success: boolean;
+  message?: string;
+  data: { status: 'stored'; upload_id: number } | { status: 'blocked'; errors: BlockingError[] };
+}
+
+export type MemberStatus = 'everything' | 'partial' | 'nothing' | 'not_on_list';
+
+export interface MemberEntry {
+  key: string;
+  orguser_id: number | null;
+  email: string;
+  name: string;
+  role: string;
+  joined: boolean;
+  scope_rows: Record<string, ScopeValue>[];
+  status: MemberStatus;
+  // values on the sheet that aren't in the data, per column
+  not_found?: Record<string, string[]>;
+  tables: { table: string; filtered_by: string[] }[];
+  dashboards: { id: number; title: string; scoped: boolean }[];
+}
+
+export interface TableAccessStatus {
+  row_access_on: boolean;
+  filtered: boolean;
+  scope_columns: string[];
+}

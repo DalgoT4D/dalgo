@@ -182,6 +182,12 @@ export function ShareModal({
     }
   }, [isOpen, memberRoleUuid, inviteRoleUuid]);
 
+  // Members are view-only, so a share to a Member (or a Member invite) can only be View
+  const memberRoleName = useMemo(() => roles?.find((r) => r.slug === 'member')?.name, [roles]);
+  const invitingAsMember = !!memberRoleUuid && inviteRoleUuid === memberRoleUuid;
+  const isMemberRow = (s: ShareRow) =>
+    !!memberRoleName && s.principal_type !== 'group' && s.role_or_group === memberRoleName;
+
   // Existing shared principals (skip in suggestions)
   const currentPrincipals = useMemo(() => {
     const set = new Set<string>();
@@ -726,6 +732,9 @@ export function ShareModal({
                       chip.kind === 'user'
                         ? activeUserByEmail.get(chip.label.toLowerCase())?.role_name
                         : null;
+                    const viewOnly =
+                      (chip.kind === 'user' && !!memberRoleName && roleName === memberRoleName) ||
+                      (chip.kind === 'email' && invitingAsMember);
                     return (
                       <StagedPrincipalRow
                         key={chip.key}
@@ -743,7 +752,7 @@ export function ShareModal({
                               </SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="view">View</SelectItem>
-                                <SelectItem value="edit">Edit</SelectItem>
+                                {!viewOnly && <SelectItem value="edit">Edit</SelectItem>}
                               </SelectContent>
                             </Select>
                             <Button
@@ -791,6 +800,14 @@ export function ShareModal({
                         onValueChange={(v) => {
                           setInviteRoleUuid(v);
                           setRoleError(null);
+                          // Member invites can only be View
+                          if (v === memberRoleUuid) {
+                            setChips((prev) =>
+                              prev.map((c) =>
+                                c.kind === 'email' ? { ...c, access_level: 'view' } : c
+                              )
+                            );
+                          }
                         }}
                       >
                         <SelectTrigger
@@ -913,15 +930,17 @@ export function ShareModal({
                                     >
                                       View
                                     </SelectItem>
-                                    <SelectItem
-                                      value="edit"
-                                      disabled={
-                                        s.share_id === null &&
-                                        LEVEL_RANK['edit'] <= LEVEL_RANK[s.access_level]
-                                      }
-                                    >
-                                      Edit
-                                    </SelectItem>
+                                    {!isMemberRow(s) && (
+                                      <SelectItem
+                                        value="edit"
+                                        disabled={
+                                          s.share_id === null &&
+                                          LEVEL_RANK['edit'] <= LEVEL_RANK[s.access_level]
+                                        }
+                                      >
+                                        Edit
+                                      </SelectItem>
+                                    )}
                                     {isOwnerOrAdmin &&
                                       s.principal_type === 'user' &&
                                       s.principal_id != null &&

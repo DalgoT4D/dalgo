@@ -1,0 +1,50 @@
+# Members become view-only. Seed loaddata never deletes rows, so removing
+# Member permissions must ship as a data migration to reach existing databases.
+
+from django.db import migrations
+
+MEMBER_ROLE_SLUG = "member"
+
+REMOVED_PERMISSION_SLUGS = [
+    "can_create_charts",
+    "can_edit_charts",
+    "can_delete_charts",
+    "can_create_dashboards",
+    "can_edit_dashboards",
+    "can_delete_dashboards",
+    "can_create_kpis",
+    "can_edit_kpis",
+    "can_delete_kpis",
+    "can_view_warehouse_data",
+    "can_view_warehouses",
+]
+
+
+def remove_member_permissions(apps, schema_editor):
+    RolePermission = apps.get_model("ddpui", "RolePermission")
+
+    RolePermission.objects.filter(
+        role__slug=MEMBER_ROLE_SLUG, permission__slug__in=REMOVED_PERMISSION_SLUGS
+    ).delete()
+
+
+def restore_member_permissions(apps, schema_editor):
+    Role = apps.get_model("ddpui", "Role")
+    Permission = apps.get_model("ddpui", "Permission")
+    RolePermission = apps.get_model("ddpui", "RolePermission")
+
+    member = Role.objects.filter(slug=MEMBER_ROLE_SLUG).first()
+    if member is None:
+        return
+    for permission in Permission.objects.filter(slug__in=REMOVED_PERMISSION_SLUGS):
+        RolePermission.objects.get_or_create(role=member, permission=permission)
+
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ("ddpui", "0192_notification_type_field"),
+    ]
+
+    operations = [
+        migrations.RunPython(remove_member_permissions, restore_member_permissions),
+    ]
