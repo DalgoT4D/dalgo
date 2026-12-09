@@ -222,21 +222,30 @@ def review(org: Org, scope_columns, rows, warehouse_client) -> tuple[list[tuple]
     """
     tables = _tables_with_columns(warehouse_client, scope_columns)
 
+    # real values, per table and across tables, keyed by normalised value → data spelling
+    table_values: dict[str, dict[str, dict[str, str]]] = defaultdict(dict)
+    for table_key, cols in list(tables.items()):
+        try:
+            for scope_col, actual in cols.items():
+                values = {}
+                for v in _distinct_values(warehouse_client, table_key, actual):
+                    values.setdefault(_norm(v), v)
+                table_values[table_key][scope_col] = values
+        except Exception:  # pylint: disable=broad-exception-caught
+            # e.g. no permission on it: Dalgo can't show its rows anywhere, so leave it out
+            logger.warning(f"could not read values of {table_key}; left out of the review")
+            del tables[table_key]
+            table_values.pop(table_key, None)
+
     missing = [c for c in scope_columns if not any(c in cols for cols in tables.values())]
     if missing:
         raise AccessListBlockedError(
             [{"message": f"Column '{c}' is not in any table"} for c in missing]
         )
 
-    # real values, per table and across tables, keyed by normalised value → data spelling
-    table_values: dict[str, dict[str, dict[str, str]]] = defaultdict(dict)
     all_values: dict[str, dict[str, str]] = defaultdict(dict)
-    for table_key, cols in tables.items():
-        for scope_col, actual in cols.items():
-            values = {}
-            for v in _distinct_values(warehouse_client, table_key, actual):
-                values.setdefault(_norm(v), v)
-            table_values[table_key][scope_col] = values
+    for cols in table_values.values():
+        for scope_col, values in cols.items():
             for k, v in values.items():
                 all_values[scope_col].setdefault(k, v)
 

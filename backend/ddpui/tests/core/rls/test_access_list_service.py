@@ -363,3 +363,19 @@ def test_table_status_for_the_chart_builder_note(
             "filtered": False,
             "scope_columns": [],
         }
+
+
+def test_review_leaves_out_tables_it_cannot_read(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    def no_access_to_dams(client, table_key, column_name):
+        if table_key == "prod.dams":
+            raise PermissionError("permission denied for table dams")
+        return fake_distinct(client, table_key, column_name)
+
+    scope_columns, rows = svc.parse_csv(b"email,district\nmember1@test.com,Pune\n")
+    with patch.object(svc, "_distinct_values", no_access_to_dams):
+        _, result = svc.review(org, scope_columns, rows, FakeClient())
+
+    # dams can't be read, so it is left out instead of failing the upload
+    assert result["tables"] == {"prod.visits": ["district"]}
