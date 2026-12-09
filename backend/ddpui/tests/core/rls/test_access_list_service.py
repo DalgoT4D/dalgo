@@ -301,3 +301,65 @@ def test_upload_and_save_clear_the_column_cache(
 
     svc.save_draft(people["admin"], draft.id)
     assert forget_org.call_count == 2
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+def test_status_warns_when_a_scope_column_is_gone(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    content = b"email,district,taluka\nmember1@test.com,Pune,Haveli\n"
+    draft = svc.upload_draft(people["admin"], "list.csv", content)
+    svc.save_draft(people["admin"], draft.id)
+
+    # dbt renamed district in visits; dams is unchanged
+    now = {
+        ("prod", "visits"): {"district_name": "str", "taluka": "str"},
+        ("prod", "dams"): {"district": "str"},
+    }
+    with patch.object(
+        svc.schema_cache, "table_columns", side_effect=lambda _org, s, t: now[(s, t)]
+    ):
+        changes = svc.get_status(org)["column_changes"]
+
+    assert changes == [
+        {"table": "prod.visits", "missing": ["district"], "still_filtered_by": ["taluka"]}
+    ]
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+def test_table_status_for_the_chart_builder_note(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    draft = svc.upload_draft(
+        people["admin"], "list.csv", b"email,taluka\nmember1@test.com,Haveli\n"
+    )
+    columns = {
+        ("prod", "visits"): {"District": "str", "taluka": "str"},
+        ("prod", "dams"): {"district": "str"},
+    }
+
+    def status(schema, table):
+        return svc.table_status(org, schema, table)
+
+    with patch.object(
+        svc.schema_cache, "table_columns", side_effect=lambda _org, s, t: columns[(s, t)]
+    ), patch.object(svc, "row_access_on", return_value=True):
+        # nothing saved yet: no note
+        assert status("prod", "dams")["row_access_on"] is False
+        svc.save_draft(people["admin"], draft.id)
+        assert status("prod", "visits") == {
+            "row_access_on": True,
+            "filtered": True,
+            "scope_columns": ["taluka"],
+        }
+        # dams has no taluka column, so Members see it in full
+        assert status("prod", "dams")["filtered"] is False
+
+    with patch.object(svc, "row_access_on", return_value=False):
+        assert status("prod", "dams") == {
+            "row_access_on": False,
+            "filtered": False,
+            "scope_columns": [],
+        }

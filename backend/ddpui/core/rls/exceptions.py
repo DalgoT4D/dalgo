@@ -24,3 +24,7 @@ class DraftNotCurrentError(Exception):
 
 class PreviewUserNotFoundError(Exception):
     """The preview header names someone who isn't in this org."""
+
+
+class PdfRenderUserNotFoundError(Exception):
+    """A PDF render names someone who isn't in the report's org."""

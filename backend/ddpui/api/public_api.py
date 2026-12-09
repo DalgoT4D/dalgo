@@ -45,7 +45,8 @@ from ddpui.core.charts.charts_service import (
 )
 from ddpui.services.dashboard_service import get_value_filter_options_with_fallback
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
-from ddpui.core.rls.row_scope import UNRESTRICTED
+from ddpui.core.rls import row_scope
+from ddpui.core.rls.row_scope import UNRESTRICTED, RowScope
 from ddpui.core.reports.report_service import ReportService
 from ddpui.core.kpi.kpi_service import KPIService
 from ddpui.core.kpi.exceptions import KPINotFoundError
@@ -332,6 +333,8 @@ def _execute_filter_preview(
     limit: int,
     constraints: Optional[List[Dict[str, Any]]] = None,  # narrows this filter
     search: Optional[str] = None,  # value filters only
+    *,
+    scope: RowScope,
 ):
     """Shared logic for executing a filter preview query against the warehouse.
 
@@ -348,7 +351,7 @@ def _execute_filter_preview(
             limit,
             constraints=constraints,
             search=search,
-            scope=UNRESTRICTED,
+            scope=scope,
         )
         options = [
             AuthFilterOptionResponse(
@@ -366,7 +369,7 @@ def _execute_filter_preview(
         query_builder.add_aggregate_column(column_name, "max", alias="max_value")
         query_builder.add_column(func.avg(cast(column(column_name), Float)).label("avg_value"))
         query_builder.add_aggregate_column(column_name, "count_distinct", alias="distinct_count")
-        query_builder.fetch_from(table_name, schema_name, UNRESTRICTED)
+        query_builder.fetch_from(table_name, schema_name, scope)
         query_builder.where_clause(column(column_name).isnot(None))
 
         results = execute_query(warehouse_client, query_builder)
@@ -402,7 +405,7 @@ def _execute_filter_preview(
             query_builder.add_aggregate_column(column_name, "count_distinct", alias="distinct_days")
 
         query_builder.add_aggregate_column(None, "count", alias="total_records")
-        query_builder.fetch_from(table_name, schema_name, UNRESTRICTED)
+        query_builder.fetch_from(table_name, schema_name, scope)
         query_builder.where_clause(column(column_name).isnot(None))
 
         results = execute_query(warehouse_client, query_builder)
@@ -458,6 +461,7 @@ def get_public_filter_preview(
             limit,
             parse_narrowing_constraints(constraints),
             search,
+            scope=UNRESTRICTED,
         )
 
     except ValueError as e:
@@ -507,6 +511,7 @@ def get_public_report_filter_preview(
             limit,
             parse_narrowing_constraints(constraints),
             search,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
 
     except ValueError as e:
@@ -1279,7 +1284,10 @@ def get_public_report_chart_data(request, token: str, chart_id: int):
         from ddpui.api.charts_api import generate_chart_data_and_config
 
         chart_data = generate_chart_data_and_config(
-            payload, org_warehouse, chart_id=chart_id, scope=UNRESTRICTED
+            payload,
+            org_warehouse,
+            chart_id=chart_id,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
 
         return {**chart_data, "is_valid": True}
@@ -1328,7 +1336,11 @@ def get_public_report_table_data(
         chart_payload = charts_service.build_chart_data_payload(config, resolved_filters)
 
         preview_data = charts_service.get_chart_data_table_preview(
-            org_warehouse, chart_payload, page, limit, scope=UNRESTRICTED
+            org_warehouse,
+            chart_payload,
+            page,
+            limit,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
 
         return {
@@ -1379,7 +1391,7 @@ def get_public_report_table_total_rows(
         chart_payload = charts_service.build_chart_data_payload(config, resolved_filters)
 
         total_rows = charts_service.get_chart_data_total_rows(
-            org_warehouse, chart_payload, scope=UNRESTRICTED
+            org_warehouse, chart_payload, scope=row_scope.for_pdf_render(request, snapshot.org)
         )
 
         return {"total_rows": total_rows, "is_valid": True}
@@ -1464,7 +1476,7 @@ def get_public_report_map_data(request, token: str, chart_id: int):
             org_warehouse,
             warehouse_client,
             resolved_dashboard_filters,
-            scope=UNRESTRICTED,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
 
         return {**result, "is_valid": True}
@@ -1515,7 +1527,7 @@ def get_public_report_kpi_data(
             kpi_id,
             snapshot.org,
             dashboard_filters=parsed_dashboard_filters,
-            scope=UNRESTRICTED,
+            scope=row_scope.for_pdf_render(request, snapshot.org),
         )
     except Exception as e:
         logger.error(f"Public report KPI data error for kpi {kpi_id}: {str(e)}")

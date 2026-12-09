@@ -439,7 +439,10 @@ def export_report_pdf(request, snapshot_id: int, payload: ExportPdfRequest = Non
         share_token = ReportService.ensure_share_token(snapshot)
         dashboard_filters = payload.dashboard_filters if payload else None
         pdf_bytes = PdfExportService.generate_pdf(
-            snapshot_id, share_token, dashboard_filters=dashboard_filters
+            snapshot_id,
+            share_token,
+            dashboard_filters=dashboard_filters,
+            render_as=row_scope.pdf_render_as(orguser.org, orguser),
         )
 
         safe_title = "".join(c for c in snapshot.title if c.isalnum() or c in " -_").strip()

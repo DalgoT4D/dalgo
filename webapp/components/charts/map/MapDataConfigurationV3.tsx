@@ -17,6 +17,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { MapPin, Plus, Eye, ChevronDown, ChevronUp, Trash2, Filter, Check, X } from 'lucide-react';
 import { MetricsSelector } from '@/components/charts/MetricsSelector';
 import { DatasetSelector } from '@/components/charts/DatasetSelector';
+import { RowAccessTableNote } from '@/components/charts/RowAccessTableNote';
 import { ChartTypeSelector } from '@/components/charts/ChartTypeSelector';
 import { DynamicLevelConfig } from './DynamicLevelConfig';
 import { useColumns, useChartDataPreview } from '@/hooks/api/useChart';
@@ -285,6 +286,7 @@ export function MapDataConfigurationV3({
           disabled={disabled}
           className="w-full"
         />
+        <RowAccessTableNote schemaName={formData.schema_name} tableName={formData.table_name} />
       </div>
 
       {/* Metrics - use MetricsSelector with single metric */}

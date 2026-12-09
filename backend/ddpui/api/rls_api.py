@@ -102,6 +102,14 @@ def save_access_list(request, upload_id: int):
     return api_response(success=True, data={"invited": invited}, message="Access list saved")
 
 
+@rls_router.get("/table-status/")
+@has_permission(["can_create_charts"])
+def get_table_status(request, schema_name: str, table_name: str):
+    """Whether row access filters a table, so the chart builder can note when it doesn't."""
+    status = access_list_service.table_status(request.orguser.org, schema_name, table_name)
+    return api_response(success=True, data=status)
+
+
 @rls_router.get("/preview/dashboards/{dashboard_id}/")
 @has_permission(["can_manage_row_access"])
 @require_row_access

@@ -26,6 +26,7 @@ import { TooltipLabel } from '@/components/charts/types/shared/TooltipLabel';
 import { ChartTypeSelector } from '@/components/charts/ChartTypeSelector';
 import { MetricsSelector } from '@/components/charts/MetricsSelector';
 import { DatasetSelector } from '@/components/charts/DatasetSelector';
+import { RowAccessTableNote } from '@/components/charts/RowAccessTableNote';
 import { SimpleTableConfiguration } from '@/components/charts/SimpleTableConfiguration';
 import PivotDataConfiguration from '@/components/charts/pivot-table/PivotDataConfiguration';
 import { TableDimensionsSelector } from '@/components/charts/TableDimensionsSelector';
@@ -535,6 +536,7 @@ export function ChartDataConfigurationV3({
           disabled={disabled}
           className="w-full"
         />
+        <RowAccessTableNote schemaName={formData.schema_name} tableName={formData.table_name} />
       </div>
 
       {/* X Axis / Dimension */}

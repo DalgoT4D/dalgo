@@ -53,9 +53,17 @@ export interface AccessListUpload {
   rows: AccessListRow[];
 }
 
+// a saved filtered table that lost a scope column, e.g. renamed in dbt
+export interface ColumnChange {
+  table: string;
+  missing: string[];
+  still_filtered_by: string[];
+}
+
 export interface RowAccessStatus {
   live: AccessListUpload | null;
   draft: AccessListUpload | null;
+  column_changes?: ColumnChange[];
 }
 
 export interface BlockingError {
@@ -83,4 +91,10 @@ export interface MemberEntry {
   not_found?: Record<string, string[]>;
   tables: { table: string; filtered_by: string[] }[];
   dashboards: { id: number; title: string; scoped: boolean }[];
+}
+
+export interface TableAccessStatus {
+  row_access_on: boolean;
+  filtered: boolean;
+  scope_columns: string[];
 }

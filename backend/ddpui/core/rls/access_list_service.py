@@ -14,6 +14,7 @@ from sqlalchemy import column, distinct, select, table
 
 from ddpui.core.rls import schema_cache
 from ddpui.core.rls.constants import EVERY_VALUE
+from ddpui.core.rls.row_scope import row_access_on
 from ddpui.core.rls.exceptions import (
     AccessListBlockedError,
     DraftExistsError,
@@ -546,10 +547,56 @@ def get_status(org: Org) -> dict:
         )
     }
     orgusers = _orgusers_by_email(org)
+    live = uploads.get(OrgRlsSheet.Status.LIVE)
     return {
-        "live": _upload_summary(uploads.get(OrgRlsSheet.Status.LIVE), orgusers),
+        "live": _upload_summary(live, orgusers),
         "draft": _upload_summary(uploads.get(OrgRlsSheet.Status.DRAFT), orgusers),
+        "column_changes": column_changes(org, live) if live else [],
     }
+
+
+def table_status(org: Org, schema: str, table: str) -> dict:
+    """Whether row access filters this table, for the chart-builder note."""
+    live = OrgRlsSheet.objects.filter(org=org, status=OrgRlsSheet.Status.LIVE).first()
+    if live is None or not row_access_on(org):
+        return {"row_access_on": False, "filtered": False, "scope_columns": []}
+    try:
+        columns = {col.lower() for col in schema_cache.table_columns(org.id, schema, table)}
+    except Exception:  # pylint: disable=broad-exception-caught
+        # can't tell, so no note rather than a wrong one
+        logger.warning(f"could not read columns of {schema}.{table} for the table status")
+        columns = set(live.scope_columns)
+    return {
+        "row_access_on": True,
+        "filtered": any(col in columns for col in live.scope_columns),
+        "scope_columns": live.scope_columns,
+    }
+
+
+def column_changes(org: Org, live: OrgRlsSheet) -> list[dict]:
+    """Tables that lost a scope column since the list was saved, e.g. renamed in dbt.
+
+    Such a table is filtered only on the scope columns it still has, or shown in full.
+    """
+    changes = []
+    for table_key, saved_columns in (live.review_result.get("tables") or {}).items():
+        schema, name = table_key.split(".", 1)
+        try:
+            now = {col.lower() for col in schema_cache.table_columns(org.id, schema, name)}
+        except Exception:  # pylint: disable=broad-exception-caught
+            # can't read the table right now; the warning will show on a later load
+            logger.warning(f"could not read columns of {table_key} for the column check")
+            continue
+        missing = [col for col in saved_columns if col not in now]
+        if missing:
+            changes.append(
+                {
+                    "table": table_key,
+                    "missing": missing,
+                    "still_filtered_by": [col for col in live.scope_columns if col in now],
+                }
+            )
+    return changes
 
 
 def _person_status(scope_rows: list[dict], not_found: dict[str, list[str]]) -> str:

@@ -600,6 +600,7 @@ class TestExportReportPdf:
             sample_snapshot.id,
             sample_snapshot.public_share_token,
             dashboard_filters={"1": "2025-01-15"},
+            render_as=None,
         )
 
     @patch("ddpui.api.report_api.PdfExportService.generate_pdf")
@@ -620,6 +621,7 @@ class TestExportReportPdf:
             sample_snapshot.id,
             sample_snapshot.public_share_token,
             dashboard_filters=None,
+            render_as=None,
         )
 
     def test_snapshot_not_found(self, orguser, seed_db):

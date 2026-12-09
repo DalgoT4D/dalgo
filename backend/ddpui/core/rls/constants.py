@@ -14,3 +14,8 @@ COLUMNS_CACHE_SECONDS = 10 * 60
 # preview mode: the person being previewed, and the draft upload when previewing one
 PREVIEW_HEADER = "X-Row-Access-Preview"
 DRAFT_HEADER = "X-Row-Access-Draft"
+
+# server-side PDF render: who the PDF is for (an orguser id, or "external" for an outside email)
+PDF_RENDER_AS_HEADER = "X-Row-Access-Pdf-As"
+PDF_RENDER_EXTERNAL = "external"
+RENDER_SECRET_HEADER = "X-Render-Secret"
