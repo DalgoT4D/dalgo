@@ -40,6 +40,12 @@ def restore_member_permissions(apps, schema_editor):
         RolePermission.objects.get_or_create(role=member, permission=permission)
 
 
+def set_member_floor_view(apps, schema_editor):
+    OrgPreferences = apps.get_model("ddpui", "OrgPreferences")
+
+    OrgPreferences.objects.exclude(default_member_level="view").update(default_member_level="view")
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("ddpui", "0192_notification_type_field"),
@@ -47,4 +53,6 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(remove_member_permissions, restore_member_permissions),
+        # the previous per-org floor values aren't kept, so there is nothing to restore
+        migrations.RunPython(set_member_floor_view, migrations.RunPython.noop),
     ]

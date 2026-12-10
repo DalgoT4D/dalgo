@@ -14,11 +14,11 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ## M1 — Members view-only, backend + UI (§6)
 
-- [x] **1** Remove 11 Member permissions: seed `003_role_permissions.json` + data migration `0193_member_view_only_permissions` (§6.1)
+- [x] **1** Remove 11 Member permissions: seed `003_role_permissions.json` + data migration `0193_member_view_only` (§6.1)
 - [x] **1** Update role tests (`test_rbac_v2_roles.py`, `test_report_permissions.py`)
 - [x] **2** Cap Members at View: `_cap_member` in `access_control.py` (`caller_has_direct_edit`, `get_user_access`, `get_user_access_map`, `get_access_map_for_resource`) (§6.2)
 - [x] **2** Switch affected tests in `test_access_api.py` to `no_access_analyst` / `other_analyst`
-- [x] **3** Member floor fixed at View: `update_access_defaults` ignores member level, Analyst floor can't be below View; migration `0194_member_floor_view` (§6.3)
+- [x] **3** Member floor fixed at View: `update_access_defaults` ignores member level, Analyst floor can't be below View; same migration `0193_member_view_only` (§6.3)
 - [x] **3** Roles tab: Members row fixed "View only" (`RolesTab.tsx`)
 - [x] **4** Refuse Edit shares to Members (user + Member invite) in `resource_share.py` (§6.4)
 - [x] **4** Members can't request Edit (`access_api.py`, `request-access-dialog.tsx`, `request-edit-pill.tsx`)
@@ -27,8 +27,8 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ## M2 — Row access core (§5.1–5.3, §5.9)
 
-- [x] Models `OrgRlsSheet` (with `file_name`; table `org_rls_sheet`) + `OrgRls` (one person's rule, orguser or email; FK `sheet`; table `org_rls`) + migration `0195_org_rls` (§5.1; renamed from OrgAccessListUpload/OrgAccessListRow)
-- [x] `OrgPreferences.row_access_enabled` + migration `0196_org_preferences_row_access_enabled` (§5.2)
+- [x] Models `OrgRlsSheet` (with `file_name`; table `org_rls_sheet`) + `OrgRls` (one person's rule, orguser or email; FK `sheet`; table `org_rls`) + migration `0194_org_rls` (§5.1; renamed from OrgAccessListUpload/OrgAccessListRow)
+- [x] `OrgPreferences.row_access_enabled` + same migration `0194_org_rls` (§5.2)
 - [x] `ROW_ACCESS` feature flag (`feature_flags.py`)
 - [ ] `row_scope.py`: `RowScope`, `UNRESTRICTED`, `row_access_on`, `resolve_for_orguser`, `resolve_as_member`, `for_request`, `preview_headers` (§5.2)
 - [ ] Exceptions: `DraftExistsError`, `DraftNotCurrentError`, `PreviewUserNotFoundError` (§5.2)

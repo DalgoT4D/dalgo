@@ -1,4 +1,4 @@
-# Row level security: uploaded RLS sheets and each person's rule from them
+# Row level security: uploaded RLS sheets, each person's rule from them, and the org's on/off switch
 
 from django.db import migrations, models
 import django.db.models.deletion
@@ -6,7 +6,7 @@ import django.db.models.deletion
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("ddpui", "0194_member_floor_view"),
+        ("ddpui", "0193_member_view_only"),
     ]
 
     operations = [
@@ -123,5 +123,10 @@ class Migration(migrations.Migration):
                 ),
                 name="org_rls_orguser_or_email",
             ),
+        ),
+        migrations.AddField(
+            model_name="orgpreferences",
+            name="row_access_enabled",
+            field=models.BooleanField(default=False),
         ),
     ]
