@@ -376,7 +376,7 @@ def upload_draft(
     existing = _current_draft(org)
     if replace_upload_id is not None:
         if not existing or existing.id != replace_upload_id:
-            raise DraftNotCurrentError(replace_upload_id)
+            raise DraftNotCurrentError()
     elif existing:
         raise _draft_exists_error(existing)
 
@@ -396,7 +396,7 @@ def upload_draft(
                     id=replace_upload_id, org=org, status=OrgRlsSheet.Status.DRAFT
                 ).delete()
                 if deleted == 0:
-                    raise DraftNotCurrentError(replace_upload_id)
+                    raise DraftNotCurrentError()
             draft = OrgRlsSheet.objects.create(
                 org=org,
                 status=OrgRlsSheet.Status.DRAFT,
@@ -433,7 +433,7 @@ def save_draft(orguser: OrgUser, upload_id: int) -> list[str]:
             id=upload_id, org=org, status=OrgRlsSheet.Status.DRAFT
         ).update(status=OrgRlsSheet.Status.LIVE, saved_by=orguser, saved_at=timezone.now())
         if updated == 0:
-            raise DraftNotCurrentError(upload_id)
+            raise DraftNotCurrentError()
     # after the commit, so a failed save sends no emails
     return invite_people_on_list(org, upload_id, orguser)
 
@@ -490,7 +490,7 @@ def discard_draft(orguser: OrgUser, upload_id: int) -> None:
         id=upload_id, org=org, status=OrgRlsSheet.Status.DRAFT
     ).delete()
     if deleted == 0:
-        raise DraftNotCurrentError(upload_id)
+        raise DraftNotCurrentError()
 
 
 def _upload_summary(upload: Optional[OrgRlsSheet], orgusers: dict[str, OrgUser]) -> Optional[dict]:
@@ -565,7 +565,7 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
     """Per person on the upload (plus Members missing from it): scope, status, tables, dashboards."""
     upload = OrgRlsSheet.objects.filter(id=upload_id, org=org).first()
     if upload is None:
-        raise DraftNotCurrentError(upload_id)
+        raise DraftNotCurrentError()
     filtered_tables = {
         t.lower(): cols for t, cols in upload.review_result.get("tables", {}).items()
     }
