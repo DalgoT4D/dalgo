@@ -20,7 +20,3 @@ class DraftExistsError(Exception):
 
 class DraftNotCurrentError(Exception):
     """The upload named in the request is no longer the org's draft."""
-
-
-class PreviewUserNotFoundError(Exception):
-    """The preview header names someone who isn't in this org."""
