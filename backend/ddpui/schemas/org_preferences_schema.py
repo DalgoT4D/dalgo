@@ -55,6 +55,12 @@ class UpdateAutoAcceptSchemaChangesSchema(Schema):
     auto_accept_non_breaking_schema_changes: bool
 
 
+class UpdateRowAccessSchema(Schema):
+    """Turns the org's row access on or off."""
+
+    enabled: bool
+
+
 class CreateOrgSupersetDetailsSchema(Schema):
     """Schema for creating organization superset details."""
 

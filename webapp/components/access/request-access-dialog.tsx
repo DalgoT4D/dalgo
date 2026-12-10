@@ -24,6 +24,8 @@ interface RequestAccessDialogProps {
    *  `defaultLevel`. Used by the Request-Edit pill, where the choice is fixed
    *  (they already have View; the only meaningful request is Edit). */
   lockLevel?: boolean;
+  /** False for Members, who are view-only and can only ask for View. */
+  canRequestEdit?: boolean;
   isOpen: boolean;
   onClose: () => void;
   /** Fires after a successful POST /request-access. Parents can use this to
@@ -36,6 +38,7 @@ export function RequestAccessDialog({
   resourceId,
   defaultLevel = 'view',
   lockLevel = false,
+  canRequestEdit = true,
   isOpen,
   onClose,
   onSubmitted,
@@ -79,7 +82,7 @@ export function RequestAccessDialog({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="view">View</SelectItem>
-                <SelectItem value="edit">Edit</SelectItem>
+                {canRequestEdit && <SelectItem value="edit">Edit</SelectItem>}
               </SelectContent>
             </Select>
           </div>

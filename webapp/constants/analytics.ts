@@ -377,6 +377,11 @@ export const ANALYTICS_EVENTS = {
   USER_ROLE_CHANGED: 'settings:user_role_changed',
   USER_DELETED: 'settings:user_deleted',
   ORG_CREATED: 'settings:org_created',
+  ROW_ACCESS_TOGGLED: 'settings:row_access_toggled',
+  ACCESS_LIST_UPLOADED: 'settings:access_list_uploaded',
+  ACCESS_LIST_SAVED: 'settings:access_list_saved',
+  ACCESS_LIST_DISCARDED: 'settings:access_list_discarded',
+  ACCESS_TEMPLATE_DOWNLOADED: 'settings:access_template_downloaded',
   // Auth / account
   PASSWORD_CHANGED: 'auth:password_changed',
   // Notifications
