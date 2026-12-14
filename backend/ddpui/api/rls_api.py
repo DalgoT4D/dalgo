@@ -82,6 +82,10 @@ def upload_access_list(
     """Upload a CSV: quick checks here, then a Celery task reviews it and stores the draft."""
     if file.size > MAX_UPLOAD_BYTES:
         raise HttpError(400, "The file is larger than 5 MB")
+    org = request.orguser.org
+    # refuse before parsing; take_review_lock below still guards two uploads at the same instant
+    if running_review_task_id(org):
+        raise HttpError(409, REVIEW_RUNNING)
     try:
         scope_columns, rows = access_list_service.check_upload(
             request.orguser, file.name, file.read(), replace_upload_id
@@ -101,7 +105,6 @@ def upload_access_list(
             message="The file has errors and was not saved",
         )
 
-    org = request.orguser.org
     task_id = str(uuid.uuid4())
     if not take_review_lock(org, task_id):
         raise HttpError(409, REVIEW_RUNNING)

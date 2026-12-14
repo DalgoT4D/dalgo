@@ -52,6 +52,7 @@ def test_endpoints_refused_when_row_access_off(admin):  # pylint: disable=redefi
 def test_upload_is_reviewed_in_celery_and_stored(
     _row_access_on, mock_task, mock_redis_cls, mock_progress_cls, admin
 ):  # pylint: disable=redefined-outer-name
+    mock_redis_cls.get_instance.return_value.get.return_value = None
     mock_redis_cls.get_instance.return_value.set.return_value = True
     # run the task right away instead of sending it to a worker
     mock_task.delay.side_effect = review_access_list_task
@@ -67,14 +68,15 @@ def test_upload_is_reviewed_in_celery_and_stored(
     )
 
 
+@patch("ddpui.api.rls_api.access_list_service.check_upload")
 @patch("ddpui.core.rls.tasks.RedisClient")
 @patch("ddpui.api.rls_api.review_access_list_task")
 @patch("ddpui.api.rls_api.row_access_on", return_value=True)
 def test_second_upload_refused_while_a_review_runs(
-    _row_access_on, mock_task, mock_redis_cls, admin
+    _row_access_on, mock_task, mock_redis_cls, mock_check_upload, admin
 ):  # pylint: disable=redefined-outer-name
-    # redis-py returns None when SET NX finds the lock already taken
-    mock_redis_cls.get_instance.return_value.set.return_value = None
+    # the lock holds the running review's task id
+    mock_redis_cls.get_instance.return_value.get.return_value = b"task-1"
     file = SimpleUploadedFile("list.csv", b"email,district\nmember1@test.com,Pune\n")
 
     with pytest.raises(HttpError) as err:
@@ -82,6 +84,7 @@ def test_second_upload_refused_while_a_review_runs(
 
     assert err.value.status_code == 409
     assert str(err.value) == rls_api.REVIEW_RUNNING
+    mock_check_upload.assert_not_called()
     mock_task.delay.assert_not_called()
 
 
