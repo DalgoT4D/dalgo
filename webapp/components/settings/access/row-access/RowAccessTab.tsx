@@ -279,7 +279,7 @@ export function RowAccessTab() {
       const invited = res.data?.invited ?? [];
       toastSuccess.generic(
         invited.length
-          ? `Access list saved. Invited ${invited.length} ${invited.length === 1 ? 'person' : 'people'}: ${invited.join(', ')}`
+          ? `Access list saved. Invited ${invited.length} ${invited.length === 1 ? 'person' : 'people'}.`
           : 'Access list saved'
       );
       trackEvent(ANALYTICS_EVENTS.ACCESS_LIST_SAVED, { upload_id: draft.upload_id });
