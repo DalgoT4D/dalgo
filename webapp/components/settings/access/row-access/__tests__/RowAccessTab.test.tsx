@@ -22,10 +22,14 @@ jest.mock('@/hooks/api/useAccess', () => ({
 import { updateRowAccess } from '@/hooks/api/useAccess';
 
 jest.mock('@/hooks/api/useRowAccess', () => ({
-  useRowAccessStatus: (): { status: { live: null; draft: null }; mutate: jest.Mock } => ({
-    status: { live: null, draft: null },
+  useRlsSheets: (): {
+    sheets: { live: null; draft: null; reviewing_task_id: null };
+    mutate: jest.Mock;
+  } => ({
+    sheets: { live: null, draft: null, reviewing_task_id: null },
     mutate: jest.fn(),
   }),
+  useRlsReview: (): null => null,
   uploadAccessList: jest.fn(),
 }));
 import { uploadAccessList } from '@/hooks/api/useRowAccess';

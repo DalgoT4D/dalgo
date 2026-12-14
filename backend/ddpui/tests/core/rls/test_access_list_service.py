@@ -50,6 +50,12 @@ def fake_distinct(_client, table_key, column_name):
     return TABLES[(schema, name)][column_name]
 
 
+def upload(orguser, file_name, content, replace_upload_id=None):
+    """Both halves of an upload: the request's checks, then the Celery task's review and save."""
+    scope_columns, rows = svc.check_upload(orguser, file_name, content, replace_upload_id)
+    return svc.store_draft(orguser, file_name, scope_columns, rows, replace_upload_id)
+
+
 @pytest.fixture
 def org(seed_db):  # pylint: disable=redefined-outer-name,unused-argument
     return Org.objects.create(name="Test Org", slug="test-org")
@@ -71,7 +77,7 @@ def people(org):  # pylint: disable=redefined-outer-name
 
 def test_parse_blocks_file_without_email_column():
     with pytest.raises(AccessListBlockedError) as err:
-        svc.parse_csv(b"name,district\nx,Pune\n")
+        svc.parse_csv_sheet(b"name,district\nx,Pune\n")
     assert err.value.errors[0]["message"] == "The file has no 'email' column"
 
 
@@ -85,13 +91,13 @@ def test_review_cleans_values_and_reports_checks(
         b"lead@test.com,*,*\n"
         b"admin@test.com,Pune,Haveli\n"
     )
-    scope_columns, rows = svc.parse_csv(content)
+    scope_columns, rows = svc.parse_csv_sheet(content)
     with patch.object(svc, "_distinct_values", fake_distinct):
-        cleaned, result = svc.review(org, scope_columns, rows, FakeClient())
+        matched_rows, result = svc.review_sheet(org, scope_columns, rows, FakeClient())
 
     assert scope_columns == ["district", "taluka"]
     # data's spelling is stored; member1 is linked to their orguser
-    email, orguser, values = cleaned[0]
+    email, orguser, values = matched_rows[0]
     assert orguser == people["member1"]
     assert values == {"district": ["Pune", "Nashik"], "taluka": ["Haveli"]}
 
@@ -121,9 +127,9 @@ def test_person_sees_nothing_when_no_value_is_found():
 
 
 def test_review_blocks_column_in_no_table(org):  # pylint: disable=redefined-outer-name
-    scope_columns, rows = svc.parse_csv(b"email,ngo\na@test.com,x\n")
+    scope_columns, rows = svc.parse_csv_sheet(b"email,ngo\na@test.com,x\n")
     with pytest.raises(AccessListBlockedError) as err:
-        svc.review(org, scope_columns, rows, FakeClient())
+        svc.review_sheet(org, scope_columns, rows, FakeClient())
     assert err.value.errors == [{"message": "Column 'ngo' is not in any table"}]
 
 
@@ -140,19 +146,20 @@ def test_upload_save_discard(org, people):  # pylint: disable=redefined-outer-na
         "member2@test.com,,",
     ]
 
-    first = svc.upload_draft(admin, "list_v1.csv", content)
+    first = upload(admin, "list_v1.csv", content)
     with pytest.raises(DraftExistsError):
-        svc.upload_draft(admin, "other.csv", content)
+        upload(admin, "other.csv", content)
 
     svc.save_draft(admin, first.id)
     assert OrgRlsSheet.objects.get(id=first.id).status == "live"
 
-    second = svc.upload_draft(admin, "list_v2.csv", content)
+    second = upload(admin, "list_v2.csv", content)
     svc.discard_draft(admin, second.id)
-    status = svc.get_status(org)
-    assert status["draft"] is None
-    assert status["live"]["file_name"] == "list_v1.csv"
-    assert status["live"]["rows"][0]["scope_values"] == {"district": ["Pune"]}
+    sheets = svc.get_sheets(org)
+    assert sheets["draft"] is None
+    assert sheets["live"]["file_name"] == "list_v1.csv"
+    live_rows = OrgRls.objects.filter(sheet_id=sheets["live"]["upload_id"]).order_by("id")
+    assert live_rows[0].scope_values == {"district": ["Pune"]}
 
     template = svc.build_template(org)
     assert template.splitlines() == [
@@ -164,14 +171,14 @@ def test_upload_save_discard(org, people):  # pylint: disable=redefined-outer-na
 
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
 @patch.object(svc, "_distinct_values", fake_distinct)
-def test_status_rechecks_people_after_someone_joins(
+def test_sheets_recheck_people_after_someone_joins(
     org, people
 ):  # pylint: disable=redefined-outer-name
     content = b"email,district\nmember1@test.com,Pune\nnew@test.com,Pune\n"
-    svc.upload_draft(people["admin"], "list.csv", content)
+    upload(people["admin"], "list.csv", content)
 
     def people_warnings():
-        review = svc.get_status(org)["draft"]["review_result"]
+        review = svc.get_sheets(org)["draft"]["review_result"]
         kinds = {w["kind"]: w["items"] for w in review["warnings"]}
         return kinds, review["counts"]["members_scoped"]
 
@@ -210,7 +217,7 @@ def test_save_invites_people_not_in_org(
         b"pending@test.com,Pune\n"
     )
 
-    draft = svc.upload_draft(admin, "list.csv", content)
+    draft = upload(admin, "list.csv", content)
     invited = svc.save_draft(admin, draft.id)
 
     # pending invite is skipped so it isn't emailed again
@@ -231,7 +238,7 @@ def test_member_list_statuses(org, people):  # pylint: disable=redefined-outer-n
         b"lead@test.com,*,*\n"
         b"invited@test.com,Pune,Haveli\n"
     )
-    draft = svc.upload_draft(people["admin"], "list.csv", content)
+    draft = upload(people["admin"], "list.csv", content)
 
     statuses = {p["email"]: p["status"] for p in svc.member_list(org, draft.id)}
 
@@ -248,9 +255,7 @@ def test_member_list_statuses(org, people):  # pylint: disable=redefined-outer-n
 def test_member_list_marks_values_not_found_for_joined_members(
     org, people
 ):  # pylint: disable=redefined-outer-name
-    draft = svc.upload_draft(
-        people["admin"], "list.csv", b"email,district\nmember1@test.com,Pnue\n"
-    )
+    draft = upload(people["admin"], "list.csv", b"email,district\nmember1@test.com,Pnue\n")
 
     member1 = next(p for p in svc.member_list(org, draft.id) if p["email"] == "member1@test.com")
 
@@ -264,26 +269,24 @@ def test_replace_keeps_draft_when_new_file_is_blocked(
     org, people
 ):  # pylint: disable=redefined-outer-name
     admin = people["admin"]
-    first = svc.upload_draft(admin, "list_v1.csv", b"email,district\nmember1@test.com,Pune\n")
+    first = upload(admin, "list_v1.csv", b"email,district\nmember1@test.com,Pune\n")
 
     with pytest.raises(AccessListBlockedError):
-        svc.upload_draft(admin, "bad.csv", b"email,ngo\nmember1@test.com,x\n", first.id)
-    assert svc.get_status(org)["draft"]["file_name"] == "list_v1.csv"
+        upload(admin, "bad.csv", b"email,ngo\nmember1@test.com,x\n", first.id)
+    assert svc.get_sheets(org)["draft"]["file_name"] == "list_v1.csv"
 
-    second = svc.upload_draft(
-        admin, "list_v2.csv", b"email,district\nmember1@test.com,Pune\n", first.id
-    )
-    assert svc.get_status(org)["draft"]["upload_id"] == second.id
+    second = upload(admin, "list_v2.csv", b"email,district\nmember1@test.com,Pune\n", first.id)
+    assert svc.get_sheets(org)["draft"]["upload_id"] == second.id
     assert not OrgRlsSheet.objects.filter(id=first.id).exists()
 
     # a draft that was already replaced can't be replaced again
     with pytest.raises(DraftNotCurrentError):
-        svc.upload_draft(admin, "list_v3.csv", b"email,district\nmember1@test.com,Pune\n", first.id)
+        upload(admin, "list_v3.csv", b"email,district\nmember1@test.com,Pune\n", first.id)
 
 
 def test_upload_refuses_non_csv_file(org, people):  # pylint: disable=redefined-outer-name
     with pytest.raises(AccessListBlockedError) as err:
-        svc.upload_draft(people["admin"], "access.xlsx", b"email,district\na@test.com,Pune\n")
+        upload(people["admin"], "access.xlsx", b"email,district\na@test.com,Pune\n")
     assert err.value.errors[0]["message"].startswith("Only .csv files can be uploaded")
     assert not OrgRlsSheet.objects.filter(org=org).exists()
 
@@ -294,9 +297,7 @@ def test_upload_refuses_non_csv_file(org, people):  # pylint: disable=redefined-
 def test_upload_and_save_clear_the_column_cache(
     forget_org, org, people
 ):  # pylint: disable=redefined-outer-name
-    draft = svc.upload_draft(
-        people["admin"], "list.csv", b"email,district\nmember1@test.com,Pune\n"
-    )
+    draft = upload(people["admin"], "list.csv", b"email,district\nmember1@test.com,Pune\n")
     forget_org.assert_called_once_with(org.id)
 
     svc.save_draft(people["admin"], draft.id)

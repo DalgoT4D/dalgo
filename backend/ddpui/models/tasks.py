@@ -43,6 +43,7 @@ class TaskProgressHashPrefix(StrEnum):
     DATAINSIGHTS = "data-insights"
     SCHEMA_CHANGE = "schema-change"
     SOURCE_SCHEMA_CATALOG = "source-schema-catalog"
+    RLS_REVIEW = "rls-review"
 
 
 class OrgTaskGeneratedBy(StrEnum):

@@ -34,14 +34,7 @@ export interface ReviewResult {
   counts: { people: number; members_scoped?: number };
 }
 
-export interface AccessListRow {
-  id: number;
-  email: string;
-  joined: boolean;
-  scope_values: Record<string, ScopeValue>;
-}
-
-export interface AccessListUpload {
+export interface RlsSheet {
   upload_id: number;
   file_name: string;
   scope_columns: string[];
@@ -50,12 +43,13 @@ export interface AccessListUpload {
   uploaded_at: string;
   saved_by: string | null;
   saved_at: string | null;
-  rows: AccessListRow[];
 }
 
-export interface RowAccessStatus {
-  live: AccessListUpload | null;
-  draft: AccessListUpload | null;
+export interface RlsSheets {
+  live: RlsSheet | null;
+  draft: RlsSheet | null;
+  // a sheet still being reviewed in the background
+  reviewing_task_id: string | null;
 }
 
 export interface BlockingError {
@@ -65,7 +59,15 @@ export interface BlockingError {
 export interface UploadResponse {
   success: boolean;
   message?: string;
-  data: { status: 'stored'; upload_id: number } | { status: 'blocked'; errors: BlockingError[] };
+  data: { status: 'reviewing'; task_id: string } | { status: 'blocked'; errors: BlockingError[] };
+}
+
+// latest step of the background review
+export interface RlsReviewProgress {
+  status: 'running' | 'completed' | 'blocked' | 'failed';
+  message: string;
+  upload_id?: number;
+  errors?: BlockingError[];
 }
 
 export type MemberStatus = 'everything' | 'partial' | 'nothing' | 'not_on_list';

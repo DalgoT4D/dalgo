@@ -4,7 +4,8 @@ import csv
 import difflib
 import io
 from collections import defaultdict
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Optional, Union
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -58,7 +59,9 @@ def _parse_cell(raw: Optional[str]):
     return [part.strip() for part in value.split(";") if part.strip()]
 
 
-def parse_csv(content: bytes) -> tuple[list[str], list[tuple[str, dict]]]:
+def parse_csv_sheet(
+    content: bytes,
+) -> tuple[list[str], list[tuple[str, dict[str, Union[str, list[str]]]]]]:
     """Returns (scope_columns, [(email, {column: values})]); emails are lowercased and trimmed."""
     try:
         text = content.decode("utf-8-sig")
@@ -69,27 +72,27 @@ def parse_csv(content: bytes) -> tuple[list[str], list[tuple[str, dict]]]:
 
     reader = csv.reader(io.StringIO(text))
     header = next(reader, None)
-    if not header or not any(h.strip() for h in header):
+    if not header or not any(column_name.strip() for column_name in header):
         raise AccessListBlockedError([{"message": "The file is empty"}])
 
-    names = [h.strip().lower() for h in header]
+    names = [column_name.strip().lower() for column_name in header]
     errors = []
-    duplicates = sorted({n for n in names if names.count(n) > 1 and n})
+    duplicates = sorted({name for name in names if name and names.count(name) > 1})
     if duplicates:
         errors.append({"message": f"Duplicate columns: {', '.join(duplicates)}"})
     if "" in names:
         errors.append({"message": "A column has no name"})
     if "email" not in names:
         errors.append({"message": "The file has no 'email' column"})
-    scope_columns = [n for n in names if n and n != "email"]
+    scope_columns = [name for name in names if name and name != "email"]
     if not scope_columns:
         errors.append({"message": "Add at least one access column next to 'email'"})
     if errors:
         raise AccessListBlockedError(errors)
 
-    rows = []
+    rows: list[tuple[str, dict[str, Union[str, list[str]]]]] = []
     for line_no, cells in enumerate(reader, start=2):
-        if not any(c.strip() for c in cells):
+        if not any(cell.strip() for cell in cells):
             continue
         record = dict(zip(names, cells))
         email = (record.get("email") or "").strip().lower()
@@ -98,7 +101,15 @@ def parse_csv(content: bytes) -> tuple[list[str], list[tuple[str, dict]]]:
         except ValidationError:
             errors.append({"message": f"Row {line_no}: '{email}' is not an email"})
             continue
-        rows.append((email, {c: _parse_cell(record.get(c)) for c in scope_columns}))
+        rows.append(
+            (
+                email,
+                {
+                    scope_column: _parse_cell(record.get(scope_column))
+                    for scope_column in scope_columns
+                },
+            )
+        )
 
     if not rows and not errors:
         errors.append({"message": "The file has no rows"})
@@ -119,27 +130,35 @@ def _tables_with_columns(warehouse_client, scope_columns: list[str]) -> dict[str
     for schema in inspector.get_schema_names():
         if schema.lower() in SYSTEM_SCHEMAS or schema.lower().startswith("pg_"):
             continue
-        names = inspector.get_table_names(schema=schema) + inspector.get_view_names(schema=schema)
-        for name in names:
+        table_names = inspector.get_table_names(schema=schema) + inspector.get_view_names(
+            schema=schema
+        )
+        for table_name in table_names:
             try:
-                cols = inspector.get_columns(table_name=name, schema=schema)
+                table_columns = inspector.get_columns(table_name=table_name, schema=schema)
             except Exception:  # pylint: disable=broad-except
-                logger.warning(f"could not read columns of {schema}.{name}")
+                logger.warning(f"could not read columns of {schema}.{table_name}")
                 continue
-            matched = {c["name"].lower(): c["name"] for c in cols if c["name"].lower() in wanted}
+            matched = {
+                table_column["name"].lower(): table_column["name"]
+                for table_column in table_columns
+                if table_column["name"].lower() in wanted
+            }
             if matched:
-                found[f"{schema}.{name}"] = matched
+                found[f"{schema}.{table_name}"] = matched
     return found
 
 
 def _distinct_values(warehouse_client, table_key: str, column_name: str) -> list[str]:
-    schema, name = table_key.split(".", 1)
-    stmt = (
-        select(distinct(column(column_name)).label("v"))
-        .select_from(table(name, schema=schema))
+    schema, table_name = table_key.split(".", 1)
+    query = (
+        select(distinct(column(column_name)).label("value"))
+        .select_from(table(table_name, schema=schema))
         .limit(MAX_VALUES_PER_COLUMN)
     )
-    return [str(r["v"]) for r in warehouse_client.execute(stmt) if r["v"] is not None]
+    return [
+        str(row["value"]) for row in warehouse_client.execute(query) if row["value"] is not None
+    ]
 
 
 def _norm(value: str) -> str:
@@ -153,19 +172,20 @@ def _norm(value: str) -> str:
 def _dashboard_tables(org: Org) -> list[tuple[Dashboard, list[str]]]:
     """Each dashboard with the "schema.table" of every chart and KPI on it (lowercased)."""
     chart_tables = {
-        c.id: f"{c.schema_name}.{c.table_name}".lower() for c in Chart.objects.filter(org=org)
+        chart.id: f"{chart.schema_name}.{chart.table_name}".lower()
+        for chart in Chart.objects.filter(org=org)
     }
     kpi_tables = {
-        k.id: f"{k.metric.schema_name}.{k.metric.table_name}".lower()
-        for k in KPI.objects.filter(org=org).select_related("metric")
+        kpi.id: f"{kpi.metric.schema_name}.{kpi.metric.table_name}".lower()
+        for kpi in KPI.objects.filter(org=org).select_related("metric")
     }
     result = []
     for dashboard in Dashboard.objects.filter(org=org).order_by("title"):
-        inner = _parse_inner_ids(dashboard.tabs)
-        on_tables = [chart_tables.get(i) for i in inner["chart_ids"]] + [
-            kpi_tables.get(i) for i in inner["kpi_ids"]
+        inner_ids = _parse_inner_ids(dashboard.tabs)
+        on_tables = [chart_tables.get(chart_id) for chart_id in inner_ids["chart_ids"]] + [
+            kpi_tables.get(kpi_id) for kpi_id in inner_ids["kpi_ids"]
         ]
-        result.append((dashboard, [t for t in on_tables if t]))
+        result.append((dashboard, [table_key for table_key in on_tables if table_key]))
     return result
 
 
@@ -175,7 +195,7 @@ def _dashboards_affected(dashboard_tables: list, filtered_tables: set[str]) -> l
         {
             "id": dashboard.id,
             "title": dashboard.title,
-            "scoped": any(t in filtered_tables for t in on_tables),
+            "scoped": any(table_key in filtered_tables for table_key in on_tables),
         }
         for dashboard, on_tables in dashboard_tables
         if on_tables
@@ -188,168 +208,233 @@ def _review_item(kind: str, entries: list) -> dict:
 
 def _orgusers_by_email(org: Org) -> dict[str, OrgUser]:
     return {
-        ou.user.email.lower(): ou
-        for ou in OrgUser.objects.filter(org=org).select_related("user", "new_role")
+        orguser.user.email.lower(): orguser
+        for orguser in OrgUser.objects.filter(org=org).select_related("user", "new_role")
     }
 
 
-def _people_checks(orgusers: dict[str, OrgUser], on_list: set[str]) -> dict:
+def _people_checks(orgusers: dict[str, OrgUser], emails_on_sheet: set[str]) -> dict:
     """Checks that depend only on who is in the org, so they can be redone on every page load."""
 
-    def slug(email):
-        ou = orgusers.get(email)
-        return ou.new_role.slug if ou and ou.new_role else None
+    def role_slug(email):
+        orguser = orgusers.get(email)
+        return orguser.new_role.slug if orguser and orguser.new_role else None
 
     return {
         # admins and analysts are never filtered, so their rows have no effect
         "admins_on_sheet": sorted(
-            e for e in on_list if slug(e) is not None and slug(e) != RoleSlug.MEMBER
+            email
+            for email in emails_on_sheet
+            if role_slug(email) is not None and role_slug(email) != RoleSlug.MEMBER
         ),
         "members_not_on_sheet": sorted(
-            e for e in orgusers if slug(e) == RoleSlug.MEMBER and e not in on_list
+            email
+            for email in orgusers
+            if role_slug(email) == RoleSlug.MEMBER and email not in emails_on_sheet
         ),
-        "will_be_invited": sorted(e for e in on_list if e not in orgusers),
+        "will_be_invited": sorted(email for email in emails_on_sheet if email not in orgusers),
         # Members in Dalgo who are on the sheet; invited people count once they join
-        "members_scoped": sum(1 for e in on_list if slug(e) == RoleSlug.MEMBER),
+        "members_scoped": sum(
+            1 for email in emails_on_sheet if role_slug(email) == RoleSlug.MEMBER
+        ),
     }
 
 
-def review(org: Org, scope_columns, rows, warehouse_client) -> tuple[list[tuple], dict]:
-    """Compares the sheet with the warehouse; returns cleaned rows and the review_result.
+@dataclass
+class SheetMatch:
+    """The sheet's cells matched against the values in the data."""
+
+    # (email, orguser or None, {column: values as spelled in the data, or "*"})
+    matched_rows: list[tuple] = field(default_factory=list)
+    # {"email", "column", "value", "did_you_mean"} for each sheet value that isn't in the data
+    not_found: list[dict] = field(default_factory=list)
+    # {"email", "column"} for each blank cell
+    blank_cells: list[dict] = field(default_factory=list)
+    # emails with "*" in every column
+    sees_everything: list[str] = field(default_factory=list)
+    # {column: {normalised data values given to someone}}, e.g. {"district": {"pune", "nashik"}}
+    given_values: dict[str, set] = field(default_factory=lambda: defaultdict(set))
+    columns_with_every_value: set[str] = field(default_factory=set)
+    columns_with_listed_values: set[str] = field(default_factory=set)
+
+
+def _match_cell(
+    email: str,
+    scope_column: str,
+    sheet_values: list[str],
+    data_values: dict[str, str],
+    sheet_match: SheetMatch,
+) -> list[str]:
+    """One cell's values in the data's spelling; values not in the data are kept as typed."""
+    matched_values = []
+    for sheet_value in sheet_values:
+        key = _norm(sheet_value)
+        data_value = data_values.get(key)
+        if data_value is None:
+            matched_values.append(sheet_value)
+            sheet_match.not_found.append(
+                {"email": email, "column": scope_column, "value": sheet_value, "did_you_mean": None}
+            )
+        else:
+            matched_values.append(data_value)
+            sheet_match.given_values[scope_column].add(key)
+    return matched_values
+
+
+def _match_sheet(rows, values_by_column: dict, orgusers: dict[str, OrgUser]) -> SheetMatch:
+    """Matches every cell on the sheet against the data."""
+    sheet_match = SheetMatch()
+    for email, cells in rows:
+        matched_cells = {}
+        for scope_column, cell in cells.items():
+            if cell == EVERY_VALUE:
+                sheet_match.columns_with_every_value.add(scope_column)
+                matched_cells[scope_column] = EVERY_VALUE
+            elif not cell:
+                sheet_match.blank_cells.append({"email": email, "column": scope_column})
+                matched_cells[scope_column] = []
+            else:
+                sheet_match.columns_with_listed_values.add(scope_column)
+                matched_cells[scope_column] = _match_cell(
+                    email, scope_column, cell, values_by_column[scope_column], sheet_match
+                )
+        if all(value == EVERY_VALUE for value in matched_cells.values()):
+            sheet_match.sees_everything.append(email)
+        sheet_match.matched_rows.append((email, orgusers.get(email), matched_cells))
+    return sheet_match
+
+
+def _add_suggestions(not_found: list[dict], values_by_column: dict) -> None:
+    """Fills "did_you_mean" only for the values the review shows; it's slow on big columns."""
+    shown = not_found[:MAX_ITEMS_SHOWN]
+    candidates = {
+        scope_column: list(values_by_column[scope_column].values())
+        for scope_column in {entry["column"] for entry in shown}
+    }
+    for entry in shown:
+        close = difflib.get_close_matches(entry["value"], candidates[entry["column"]], n=1)
+        entry["did_you_mean"] = close[0] if close else None
+
+
+def review_sheet(org: Org, scope_columns, rows, warehouse_client) -> tuple[list[tuple], dict]:
+    """Compares the sheet with the warehouse; returns the matched rows and the review_result.
 
     Raises AccessListBlockedError when a column is in no table.
     """
     tables = _tables_with_columns(warehouse_client, scope_columns)
 
-    missing = [c for c in scope_columns if not any(c in cols for cols in tables.values())]
+    missing = [
+        scope_column
+        for scope_column in scope_columns
+        if not any(scope_column in column_names for column_names in tables.values())
+    ]
     if missing:
         raise AccessListBlockedError(
-            [{"message": f"Column '{c}' is not in any table"} for c in missing]
+            [
+                {"message": f"Column '{scope_column}' is not in any table"}
+                for scope_column in missing
+            ]
         )
 
-    # real values, per table and across tables, keyed by normalised value → data spelling
-    table_values: dict[str, dict[str, dict[str, str]]] = defaultdict(dict)
-    all_values: dict[str, dict[str, str]] = defaultdict(dict)
-    for table_key, cols in tables.items():
-        for scope_col, actual in cols.items():
-            values = {}
-            for v in _distinct_values(warehouse_client, table_key, actual):
-                values.setdefault(_norm(v), v)
-            table_values[table_key][scope_col] = values
-            for k, v in values.items():
-                all_values[scope_col].setdefault(k, v)
+    # data values, per table and across tables, keyed by normalised value → data spelling
+    values_by_table: dict[str, dict[str, dict[str, str]]] = defaultdict(dict)
+    values_by_column: dict[str, dict[str, str]] = defaultdict(dict)
+    for table_key, column_names in tables.items():
+        for scope_column, name_in_table in column_names.items():
+            data_values = {}
+            for value in _distinct_values(warehouse_client, table_key, name_in_table):
+                data_values.setdefault(_norm(value), value)
+            values_by_table[table_key][scope_column] = data_values
+            for key, value in data_values.items():
+                values_by_column[scope_column].setdefault(key, value)
 
-    # link emails to people in this org
     orgusers = _orgusers_by_email(org)
+    sheet_match = _match_sheet(rows, values_by_column, orgusers)
+    _add_suggestions(sheet_match.not_found, values_by_column)
+    given = sheet_match.given_values
 
-    cleaned = []
-    not_found = []
-    blanks = []
-    everything = []
-    listed: dict[str, set] = defaultdict(set)
-    star_columns = set()
-    partial_columns = set()
-    for email, values in rows:
-        clean = {}
-        for col, val in values.items():
-            if val == EVERY_VALUE:
-                star_columns.add(col)
-                clean[col] = EVERY_VALUE
-                continue
-            if not val:
-                blanks.append({"email": email, "column": col})
-                clean[col] = []
-                continue
-            partial_columns.add(col)
-            out = []
-            for typed in val:
-                match = all_values[col].get(_norm(typed))
-                if match is not None:
-                    out.append(match)
-                    listed[col].add(_norm(typed))
-                else:
-                    out.append(typed)
-                    close = difflib.get_close_matches(typed, list(all_values[col].values()), n=1)
-                    not_found.append(
-                        {
-                            "email": email,
-                            "column": col,
-                            "value": typed,
-                            "did_you_mean": close[0] if close else None,
-                        }
-                    )
-            clean[col] = out
-        if all(v == EVERY_VALUE for v in clean.values()):
-            everything.append(email)
-        cleaned.append((email, orgusers.get(email), clean))
+    emails_on_sheet = {email for email, _ in rows}
+    people = _people_checks(orgusers, emails_on_sheet)
 
-    on_list = {email for email, _ in rows}
-    people = _people_checks(orgusers, on_list)
-
-    # a table whose column never matches the listed values, though other tables do
-    same_named = []
-    for table_key, cols in table_values.items():
-        for col, values in cols.items():
-            if listed[col] and not (listed[col] & values.keys()):
-                if any(listed[col] & other.get(col, {}).keys() for other in table_values.values()):
-                    same_named.append({"table": table_key, "column": col})
+    # a table whose column never matches the given values, though other tables do
+    never_matching_columns = []
+    for table_key, table_values in values_by_table.items():
+        for scope_column, data_values in table_values.items():
+            if given[scope_column] and not (given[scope_column] & data_values.keys()):
+                if any(
+                    given[scope_column] & other_table_values.get(scope_column, {}).keys()
+                    for other_table_values in values_by_table.values()
+                ):
+                    never_matching_columns.append({"table": table_key, "column": scope_column})
 
     # tables that lack a column some people are scoped by
-    partial = []
-    for col in sorted(partial_columns):
-        lacking = sorted(t for t, cols in tables.items() if col not in cols)
+    tables_missing_column = []
+    for scope_column in sorted(sheet_match.columns_with_listed_values):
+        lacking = sorted(
+            table_key
+            for table_key, column_names in tables.items()
+            if scope_column not in column_names
+        )
         if lacking:
-            partial.append({"column": col, "tables": lacking[:MAX_ITEMS_SHOWN]})
+            tables_missing_column.append(
+                {"column": scope_column, "tables": lacking[:MAX_ITEMS_SHOWN]}
+            )
 
     # values in the data that nobody is given
-    unassigned = []
-    for col in scope_columns:
-        if col in star_columns:
+    values_given_to_nobody = []
+    for scope_column in scope_columns:
+        if scope_column in sheet_match.columns_with_every_value:
             continue
-        values = sorted(v for k, v in all_values[col].items() if k not in listed[col])
+        values = sorted(
+            value
+            for key, value in values_by_column[scope_column].items()
+            if key not in given[scope_column]
+        )
         if values:
-            unassigned.append(
-                {"column": col, "values": values[:MAX_ITEMS_SHOWN], "count": len(values)}
+            values_given_to_nobody.append(
+                {"column": scope_column, "values": values[:MAX_ITEMS_SHOWN], "count": len(values)}
             )
 
     warnings = [
-        w
-        for w in [_review_item(kind, people[kind]) for kind in PEOPLE_CHECKS]
+        item
+        for item in [_review_item(kind, people[kind]) for kind in PEOPLE_CHECKS]
         + [
-            _review_item("values_not_found", not_found),
-            _review_item("blank_cells", blanks),
-            _review_item("column_never_matches", same_named),
+            _review_item("values_not_found", sheet_match.not_found),
+            _review_item("blank_cells", sheet_match.blank_cells),
+            _review_item("column_never_matches", never_matching_columns),
         ]
-        if w["count"]
+        if item["count"]
     ]
     info = [
-        i
-        for i in [
-            _review_item("tables_missing_column", partial),
-            _review_item("sees_everything", everything),
-            _review_item("values_given_to_nobody", unassigned),
+        item
+        for item in [
+            _review_item("tables_missing_column", tables_missing_column),
+            _review_item("sees_everything", sheet_match.sees_everything),
+            _review_item("values_given_to_nobody", values_given_to_nobody),
         ]
-        if i["count"]
+        if item["count"]
     ]
 
     not_found_by_email: dict[str, dict[str, list[str]]] = defaultdict(dict)
-    for entry in not_found:
+    for entry in sheet_match.not_found:
         not_found_by_email[entry["email"]].setdefault(entry["column"], []).append(entry["value"])
 
-    filtered_tables = {t.lower() for t in tables}
+    filtered_tables = {table_key.lower() for table_key in tables}
     dashboard_tables = _dashboard_tables(org)
-    used_tables = {t for _, on_tables in dashboard_tables for t in on_tables}
+    used_tables = {table_key for _, on_tables in dashboard_tables for table_key in on_tables}
     review_result = {
         "warnings": warnings,
         "info": info,
-        "tables": {t: sorted(cols) for t, cols in sorted(tables.items())},
+        "tables": {
+            table_key: sorted(column_names) for table_key, column_names in sorted(tables.items())
+        },
         # tables on dashboards that no scope column filters
         "unfiltered_tables": sorted(used_tables - filtered_tables),
         "dashboards": _dashboards_affected(dashboard_tables, filtered_tables),
         "not_found": dict(not_found_by_email),
-        "counts": {"people": len(on_list), "members_scoped": people["members_scoped"]},
+        "counts": {"people": len(emails_on_sheet), "members_scoped": people["members_scoped"]},
     }
-    return cleaned, review_result
+    return sheet_match.matched_rows, review_result
 
 
 # ---------------------------------------------------------------------------
@@ -369,25 +454,35 @@ def _draft_exists_error(draft) -> DraftExistsError:
     return DraftExistsError(who, draft.uploaded_at)
 
 
-def upload_draft(
+def check_upload(
     orguser: OrgUser, file_name: str, content: bytes, replace_upload_id: Optional[int] = None
-) -> OrgRlsSheet:
-    """Parse and review the file, then store it as the org's draft, replacing replace_upload_id."""
-    org = orguser.org
-    existing = _current_draft(org)
+) -> tuple[list[str], list[tuple[str, dict]]]:
+    """The fast checks, run in the request: draft state, file type and the sheet itself."""
+    existing = _current_draft(orguser.org)
     if replace_upload_id is not None:
         if not existing or existing.id != replace_upload_id:
-            raise DraftNotCurrentError(replace_upload_id)
+            raise DraftNotCurrentError()
     elif existing:
         raise _draft_exists_error(existing)
 
     if not (file_name or "").lower().endswith(".csv"):
         raise AccessListBlockedError([{"message": "Only .csv files can be uploaded"}])
 
-    scope_columns, rows = parse_csv(content)
+    return parse_csv_sheet(content)
+
+
+def store_draft(
+    orguser: OrgUser,
+    file_name: str,
+    scope_columns: list[str],
+    rows: list[tuple[str, dict]],
+    replace_upload_id: Optional[int] = None,
+) -> OrgRlsSheet:
+    """Review the sheet against the warehouse and store it as the draft; slow, so it runs in Celery."""
+    org = orguser.org
     org_warehouse = OrgWarehouse.objects.filter(org=org).first()
     warehouse_client = WarehouseFactory.get_warehouse_client(org_warehouse)
-    cleaned, review_result = review(org, scope_columns, rows, warehouse_client)
+    matched_rows, review_result = review_sheet(org, scope_columns, rows, warehouse_client)
 
     try:
         with transaction.atomic():
@@ -397,7 +492,7 @@ def upload_draft(
                     id=replace_upload_id, org=org, status=OrgRlsSheet.Status.DRAFT
                 ).delete()
                 if deleted == 0:
-                    raise DraftNotCurrentError(replace_upload_id)
+                    raise DraftNotCurrentError()
             draft = OrgRlsSheet.objects.create(
                 org=org,
                 status=OrgRlsSheet.Status.DRAFT,
@@ -410,11 +505,11 @@ def upload_draft(
                 [
                     OrgRls(
                         sheet=draft,
-                        orguser=ou,
-                        email=None if ou else email,
+                        orguser=row_orguser,
+                        email=None if row_orguser else email,
                         scope_values=values,
                     )
-                    for email, ou, values in cleaned
+                    for email, row_orguser, values in matched_rows
                 ]
             )
     except IntegrityError as err:
@@ -436,7 +531,7 @@ def save_draft(orguser: OrgUser, upload_id: int) -> list[str]:
             id=upload_id, org=org, status=OrgRlsSheet.Status.DRAFT
         ).update(status=OrgRlsSheet.Status.LIVE, saved_by=orguser, saved_at=timezone.now())
         if updated == 0:
-            raise DraftNotCurrentError(upload_id)
+            raise DraftNotCurrentError()
     # the new list may use columns dbt just renamed or added
     schema_cache.forget_org(org.id)
     # after the commit, so a failed save sends no emails
@@ -454,8 +549,8 @@ def invite_people_on_list(org: Org, upload_id: int, inviter: OrgUser) -> list[st
     )
     # a pending invite would be emailed again on every save
     pending = {
-        e.lower()
-        for e in Invitation.objects.filter(invited_in_org=org).values_list(
+        invited_email.lower()
+        for invited_email in Invitation.objects.filter(invited_in_org=org).values_list(
             "invited_email", flat=True
         )
     }
@@ -495,40 +590,42 @@ def discard_draft(orguser: OrgUser, upload_id: int) -> None:
         id=upload_id, org=org, status=OrgRlsSheet.Status.DRAFT
     ).delete()
     if deleted == 0:
-        raise DraftNotCurrentError(upload_id)
+        raise DraftNotCurrentError()
 
 
-def _upload_summary(upload: Optional[OrgRlsSheet], orgusers: dict[str, OrgUser]) -> Optional[dict]:
-    if upload is None:
-        return None
-    rows = [
-        {
-            "id": row.id,
-            "email": row.orguser.user.email if row.orguser else row.email,
-            "joined": row.orguser_id is not None,
-            "scope_values": row.scope_values,
-        }
-        for row in upload.rows.select_related("orguser__user").order_by("id")
-    ]
+def _emails_on_sheet(sheet: OrgRlsSheet) -> set[str]:
+    """Each person's email: from their account once they've joined, else as written on the sheet."""
     return {
-        "upload_id": upload.id,
-        "file_name": upload.file_name,
-        "scope_columns": upload.scope_columns,
-        "review_result": _with_current_people(
-            upload.review_result, orgusers, {r["email"].lower() for r in rows}
-        ),
-        "uploaded_by": upload.uploaded_by.user.email if upload.uploaded_by else None,
-        "uploaded_at": upload.uploaded_at.isoformat(),
-        "saved_by": upload.saved_by.user.email if upload.saved_by else None,
-        "saved_at": upload.saved_at.isoformat() if upload.saved_at else None,
-        "rows": rows,
+        (account_email or sheet_email).lower()
+        for account_email, sheet_email in sheet.rows.values_list("orguser__user__email", "email")
     }
 
 
-def _with_current_people(review_result: dict, orgusers: dict, on_list: set[str]) -> dict:
+def _sheet_summary(sheet: Optional[OrgRlsSheet], orgusers: dict[str, OrgUser]) -> Optional[dict]:
+    if sheet is None:
+        return None
+    return {
+        "upload_id": sheet.id,
+        "file_name": sheet.file_name,
+        "scope_columns": sheet.scope_columns,
+        "review_result": _with_current_people(
+            sheet.review_result, orgusers, _emails_on_sheet(sheet)
+        ),
+        "uploaded_by": sheet.uploaded_by.user.email if sheet.uploaded_by else None,
+        "uploaded_at": sheet.uploaded_at.isoformat(),
+        "saved_by": sheet.saved_by.user.email if sheet.saved_by else None,
+        "saved_at": sheet.saved_at.isoformat() if sheet.saved_at else None,
+    }
+
+
+def _with_current_people(review_result: dict, orgusers: dict, emails_on_sheet: set[str]) -> dict:
     """The stored review with the people checks redone, e.g. after someone accepts their invite."""
-    people = _people_checks(orgusers, on_list)
-    stored = [w for w in review_result.get("warnings", []) if w["kind"] not in PEOPLE_CHECKS]
+    people = _people_checks(orgusers, emails_on_sheet)
+    stored = [
+        warning
+        for warning in review_result.get("warnings", [])
+        if warning["kind"] not in PEOPLE_CHECKS
+    ]
     redone = [_review_item(kind, people[kind]) for kind in PEOPLE_CHECKS if people[kind]]
     return {
         **review_result,
@@ -537,18 +634,18 @@ def _with_current_people(review_result: dict, orgusers: dict, on_list: set[str])
     }
 
 
-def get_status(org: Org) -> dict:
-    """The live list and the draft, for the Row access page."""
-    uploads = {
-        u.status: u
-        for u in OrgRlsSheet.objects.filter(org=org).select_related(
+def get_sheets(org: Org) -> dict:
+    """The live sheet and the draft, for the Row access page."""
+    sheets = {
+        sheet.status: sheet
+        for sheet in OrgRlsSheet.objects.filter(org=org).select_related(
             "uploaded_by__user", "saved_by__user"
         )
     }
     orgusers = _orgusers_by_email(org)
     return {
-        "live": _upload_summary(uploads.get(OrgRlsSheet.Status.LIVE), orgusers),
-        "draft": _upload_summary(uploads.get(OrgRlsSheet.Status.DRAFT), orgusers),
+        "live": _sheet_summary(sheets.get(OrgRlsSheet.Status.LIVE), orgusers),
+        "draft": _sheet_summary(sheets.get(OrgRlsSheet.Status.DRAFT), orgusers),
     }
 
 
@@ -556,10 +653,13 @@ def _person_status(scope_rows: list[dict], not_found: dict[str, list[str]]) -> s
     """everything: a row with * on every column; nothing: every row has a column with no value found."""
     if not scope_rows:
         return "not_on_list"
-    if any(all(v == EVERY_VALUE for v in row.values()) for row in scope_rows):
+    if any(all(cell == EVERY_VALUE for cell in row.values()) for row in scope_rows):
         return "everything"
     if all(
-        any(v != EVERY_VALUE and not set(v) - set(not_found.get(col, [])) for col, v in row.items())
+        any(
+            cell != EVERY_VALUE and not set(cell) - set(not_found.get(scope_column, []))
+            for scope_column, cell in row.items()
+        )
         for row in scope_rows
     ):
         return "nothing"
@@ -570,20 +670,21 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
     """Per person on the upload (plus Members missing from it): scope, status, tables, dashboards."""
     upload = OrgRlsSheet.objects.filter(id=upload_id, org=org).first()
     if upload is None:
-        raise DraftNotCurrentError(upload_id)
+        raise DraftNotCurrentError()
     filtered_tables = {
-        t.lower(): cols for t, cols in upload.review_result.get("tables", {}).items()
+        table_key.lower(): column_names
+        for table_key, column_names in upload.review_result.get("tables", {}).items()
     }
     not_found = upload.review_result.get("not_found", {})
     dashboard_tables = _dashboard_tables(org)
-    dashboards = [d for d, _ in dashboard_tables]
+    dashboards = [dashboard for dashboard, _ in dashboard_tables]
 
     people: dict[str, dict] = {}
     for row in upload.rows.select_related("orguser__user", "orguser__new_role").order_by("id"):
         key = f"u{row.orguser_id}" if row.orguser_id else f"e{row.email}"
         person = people.setdefault(key, {"orguser": row.orguser, "email": row.email, "rows": []})
         person["rows"].append(row.scope_values)
-    on_list_ids = {p["orguser"].id for p in people.values() if p["orguser"]}
+    on_list_ids = {person["orguser"].id for person in people.values() if person["orguser"]}
     for member in OrgUser.objects.filter(org=org, new_role__slug=RoleSlug.MEMBER).select_related(
         "user", "new_role"
     ):
@@ -621,15 +722,16 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
                     {
                         "id": dashboard.id,
                         "title": dashboard.title,
-                        "scoped": any(t in filtered_tables for t in on_tables),
+                        "scoped": any(table_key in filtered_tables for table_key in on_tables),
                     }
                 )
                 seen_tables.update(on_tables)
             entry["tables"] = [
-                {"table": t, "filtered_by": filtered_tables.get(t, [])} for t in sorted(seen_tables)
+                {"table": table_key, "filtered_by": filtered_tables.get(table_key, [])}
+                for table_key in sorted(seen_tables)
             ]
         result.append(entry)
-    return sorted(result, key=lambda p: (p["status"] != "nothing", p["email"]))
+    return sorted(result, key=lambda entry: (entry["status"] != "nothing", entry["email"]))
 
 
 # ---------------------------------------------------------------------------
@@ -651,17 +753,21 @@ def build_template(org: Org) -> str:
     writer = csv.writer(out)
     writer.writerow(["email"] + scope_columns)
 
-    on_list = set()
+    emails_on_sheet = set()
     if live:
         for row in live.rows.select_related("orguser__user").order_by("id"):
             email = row.orguser.user.email if row.orguser else row.email
-            on_list.add(email.lower())
+            emails_on_sheet.add(email.lower())
             writer.writerow(
-                [email] + [_format_cell(row.scope_values.get(c)) for c in scope_columns]
+                [email]
+                + [
+                    _format_cell(row.scope_values.get(scope_column))
+                    for scope_column in scope_columns
+                ]
             )
 
     members = OrgUser.objects.filter(org=org, new_role__slug=RoleSlug.MEMBER).select_related("user")
     for member in members.order_by("user__email"):
-        if member.user.email.lower() not in on_list:
+        if member.user.email.lower() not in emails_on_sheet:
             writer.writerow([member.user.email] + [""] * len(scope_columns))
     return out.getvalue()
