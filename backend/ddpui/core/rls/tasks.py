@@ -69,7 +69,6 @@ def review_access_list_task(
 ):
     """Review the sheet and store it as the draft; the result goes into the task's progress."""
     progress = review_progress(task_id)
-    progress.add({"message": "Reviewing your sheet", "status": "running"})
     try:
         orguser = OrgUser.objects.select_related("org").get(id=orguser_id, org_id=org_id)
         draft = access_list_service.store_draft(
