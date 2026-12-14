@@ -43,7 +43,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ## M3 — Upload, review, preview, save (§5.4–5.8, §5.15)
 
-- [~] Upload: parse, clean, link emails, store draft (§5.4) — done synchronously (`PUT /api/rls/draft/`); still to do: Celery task with progress, schema cache
+- [x] Upload: parse, clean, link emails, store draft (§5.4) — the review runs in a Celery task with progress, one per org through a Redis lock. Schema cache dropped: measured ~1 s gain.
 - [~] Review checks 1–12 (§5.5) — 1–11 done; check 12 (dashboards on unfiltered tables) not done
 - [x] Save and Discard (§5.7) — incl. invites on Save (pending invites skipped; existing Dalgo users added and linked at once)
 - [x] Template download (§5.8) — live rows + blank Member rows. No column picker / `/columns/` (decided: the Admin types the column names into the CSV)
