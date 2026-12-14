@@ -28,7 +28,8 @@ def remove_member_permissions(apps, schema_editor):
     ).delete()
 
 
-def restore_member_permissions(apps, schema_editor):
+# on rollback to 0192 (`migrate ddpui 0192`), gives Members back the permissions removed above
+def reverse_remove_member_permissions(apps, schema_editor):
     Role = apps.get_model("ddpui", "Role")
     Permission = apps.get_model("ddpui", "Permission")
     RolePermission = apps.get_model("ddpui", "RolePermission")
@@ -52,7 +53,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(remove_member_permissions, restore_member_permissions),
+        migrations.RunPython(remove_member_permissions, reverse_remove_member_permissions),
         # the previous per-org floor values aren't kept, so there is nothing to restore
         migrations.RunPython(set_member_floor_view, migrations.RunPython.noop),
     ]

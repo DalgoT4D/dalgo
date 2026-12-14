@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, FileText, TriangleAlert, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -12,12 +12,13 @@ import {
   downloadAccessTemplate,
   saveAccessList,
   uploadAccessList,
-  useRowAccessStatus,
+  useRlsReview,
+  useRlsSheets,
 } from '@/hooks/api/useRowAccess';
 import { trackEvent } from '@/lib/analytics';
 import { toastError, toastSuccess } from '@/lib/toast';
 import { ANALYTICS_EVENTS } from '@/constants/analytics';
-import type { AccessListUpload, BlockingError } from '@/types/row-access';
+import type { BlockingError, RlsSheet } from '@/types/row-access';
 import { AccessListReview } from './AccessListReview';
 import { MemberList } from './MemberList';
 
@@ -143,7 +144,7 @@ function FileRow({
   isDraft,
   actions,
 }: {
-  upload: AccessListUpload;
+  upload: RlsSheet;
   isDraft: boolean;
   // when given, these sit on the right and the status moves below the row
   actions?: ReactNode;
@@ -182,7 +183,7 @@ function FileRow({
 export function RowAccessTab() {
   const { orgPreferences, isLoading, mutate } = useOrgPreferences();
   const enabled = orgPreferences?.row_access_enabled ?? false;
-  const { status, mutate: mutateStatus } = useRowAccessStatus(enabled);
+  const { sheets, mutate: mutateSheets } = useRlsSheets(enabled);
 
   const [isSaving, setIsSaving] = useState(false);
   const [confirmOffOpen, setConfirmOffOpen] = useState(false);
@@ -191,12 +192,34 @@ export function RowAccessTab() {
   // an unsaved upload is reviewed first, then its member list is checked before saving
   const [step, setStep] = useState<DraftStep>('review');
   const [blockingErrors, setBlockingErrors] = useState<BlockingError[]>([]);
+  // the upload this page started; after a refresh, /sheets/ tells us about a running review
+  const [startedTaskId, setStartedTaskId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const draft = status?.draft ?? null;
-  const live = status?.live ?? null;
+  const draft = sheets?.draft ?? null;
+  const live = sheets?.live ?? null;
   // the review shows the draft when there is one, otherwise the saved list
   const shown = draft ?? live;
+
+  const reviewTaskId = startedTaskId ?? sheets?.reviewing_task_id ?? null;
+  const review = useRlsReview(reviewTaskId);
+  const isReviewing = reviewTaskId !== null && (review === null || review.status === 'running');
+  const isWorking = isBusy || isReviewing;
+
+  // the background review has ended: show how it went, once
+  useEffect(() => {
+    if (!review || review.status === 'running') return;
+    if (review.status === 'completed') {
+      toastSuccess.generic('Access list uploaded. Review it, then save.');
+      trackEvent(ANALYTICS_EVENTS.ACCESS_LIST_UPLOADED, { upload_id: review.upload_id });
+    } else if (review.status === 'blocked') {
+      setBlockingErrors(review.errors ?? []);
+    } else {
+      toastError.api(null, review.message);
+    }
+    setStartedTaskId(null);
+    mutateSheets();
+  }, [review, mutateSheets]);
 
   const saveEnabled = async (next: boolean) => {
     setIsSaving(true);
@@ -236,13 +259,12 @@ export function RowAccessTab() {
       if (res.data.status === 'blocked') {
         setBlockingErrors(res.data.errors);
       } else {
-        toastSuccess.generic('Access list uploaded. Review it, then save.');
-        trackEvent(ANALYTICS_EVENTS.ACCESS_LIST_UPLOADED, { upload_id: res.data.upload_id });
-        mutateStatus();
+        // the review runs in the background; the effect above reports its result
+        setStartedTaskId(res.data.task_id);
       }
     } catch (error) {
       toastError.api(error, 'Upload failed');
-      mutateStatus();
+      mutateSheets();
     } finally {
       setIsBusy(false);
       if (fileInput.current) fileInput.current.value = '';
@@ -265,7 +287,7 @@ export function RowAccessTab() {
     } catch (error) {
       toastError.save(error, 'access list');
     } finally {
-      mutateStatus();
+      mutateSheets();
       setIsBusy(false);
     }
   };
@@ -281,7 +303,7 @@ export function RowAccessTab() {
     } catch (error) {
       toastError.api(error, 'Could not discard the draft');
     } finally {
-      mutateStatus();
+      mutateSheets();
       setIsBusy(false);
     }
   };
@@ -336,7 +358,7 @@ export function RowAccessTab() {
                   live &&
                   !draft && (
                     <SavedFileActions
-                      isBusy={isBusy}
+                      isBusy={isWorking}
                       onDownload={handleTemplate}
                       onUpdateFile={() => fileInput.current?.click()}
                     />
@@ -351,16 +373,16 @@ export function RowAccessTab() {
                   <Button
                     variant="primary"
                     onClick={() => fileInput.current?.click()}
-                    disabled={isBusy}
+                    disabled={isWorking}
                     data-testid="row-access-upload-btn"
                   >
                     <Upload className="h-4 w-4 mr-2" />
-                    {isBusy ? 'Checking…' : 'Upload CSV'}
+                    {isWorking ? 'Checking…' : 'Upload CSV'}
                   </Button>
                   <Button
                     variant="outline"
                     onClick={handleTemplate}
-                    disabled={isBusy}
+                    disabled={isWorking}
                     data-testid="row-access-template-btn"
                   >
                     DOWNLOAD TEMPLATE
@@ -372,6 +394,13 @@ export function RowAccessTab() {
                   live.
                 </p>
               </>
+            )}
+
+            {isReviewing && (
+              <p className="text-sm text-muted-foreground" data-testid="row-access-reviewing">
+                Checking your sheet against your data. This can take a minute; you can leave this
+                page and come back.
+              </p>
             )}
 
             {blockingErrors.length > 0 && (
@@ -406,7 +435,7 @@ export function RowAccessTab() {
       {enabled && draft && (
         <DraftFooter
           step={step}
-          isBusy={isBusy}
+          isBusy={isWorking}
           onDiscard={() => setConfirmDiscardOpen(true)}
           onUpdateFile={() => fileInput.current?.click()}
           onAccept={() => setStep('members')}

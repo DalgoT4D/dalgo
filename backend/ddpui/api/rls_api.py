@@ -1,5 +1,6 @@
 """Row access: upload, review, save and discard the org's access list."""
 
+import uuid
 from functools import wraps
 from typing import Optional
 
@@ -16,12 +17,20 @@ from ddpui.core.rls.exceptions import (
     DraftNotCurrentError,
 )
 from ddpui.core.rls.row_scope import row_access_on
+from ddpui.core.rls.tasks import (
+    release_review_lock,
+    review_access_list_task,
+    review_progress,
+    running_review_task_id,
+    take_review_lock,
+)
 from ddpui.utils.response_wrapper import api_response
 
 rls_router = Router()
 
 ROW_ACCESS_OFF = "Turn on row access first"
 DRAFT_NOT_CURRENT = "This draft was already saved or discarded. Reload to see the current one."
+REVIEW_RUNNING = "A sheet is already being reviewed. Wait for it to finish, then try again."
 # a few thousand people with several columns stays well under this
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -38,11 +47,18 @@ def require_row_access(api_endpoint):
     return wrapper
 
 
-@rls_router.get("/status/")
+@rls_router.get("/sheets/")
 @has_permission(["can_manage_row_access"])
-def get_row_access_status(request):
-    """The live list and the current draft."""
-    return api_response(success=True, data=access_list_service.get_status(request.orguser.org))
+def get_row_access_sheets(request):
+    """The live sheet, the current draft, and the review still running, if any."""
+    org = request.orguser.org
+    return api_response(
+        success=True,
+        data={
+            **access_list_service.get_sheets(org),
+            "reviewing_task_id": running_review_task_id(org),
+        },
+    )
 
 
 @rls_router.get("/members/")
@@ -63,11 +79,11 @@ def get_member_list(request, upload_id: int):
 def upload_access_list(
     request, file: UploadedFile = File(...), replace_upload_id: Optional[int] = None
 ):
-    """Upload a CSV; it is reviewed and stored as the draft unless it has blocking errors."""
+    """Upload a CSV: quick checks here, then a Celery task reviews it and stores the draft."""
     if file.size > MAX_UPLOAD_BYTES:
         raise HttpError(400, "The file is larger than 5 MB")
     try:
-        draft = access_list_service.upload_draft(
+        scope_columns, rows = access_list_service.check_upload(
             request.orguser, file.name, file.read(), replace_upload_id
         )
     except DraftNotCurrentError as err:
@@ -84,7 +100,21 @@ def upload_access_list(
             data={"status": "blocked", "errors": err.errors},
             message="The file has errors and was not saved",
         )
-    return api_response(success=True, data={"status": "stored", "upload_id": draft.id})
+
+    org = request.orguser.org
+    task_id = str(uuid.uuid4())
+    if not take_review_lock(org, task_id):
+        raise HttpError(409, REVIEW_RUNNING)
+    try:
+        # so the page has something to show before a worker picks the task up
+        review_progress(task_id).add({"message": "Reviewing your sheet", "status": "running"})
+        review_access_list_task.delay(
+            task_id, org.id, request.orguser.id, file.name, scope_columns, rows, replace_upload_id
+        )
+    except Exception:
+        release_review_lock(org.id, task_id)
+        raise
+    return api_response(success=True, data={"status": "reviewing", "task_id": task_id})
 
 
 @rls_router.post("/draft/{upload_id}/save/")

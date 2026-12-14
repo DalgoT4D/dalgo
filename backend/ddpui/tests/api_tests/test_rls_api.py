@@ -1,17 +1,24 @@
-"""Row access API: endpoints are refused while row access is off."""
+"""Row access API: endpoints refused while row access is off; upload reviewed in Celery."""
+
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from ninja.errors import HttpError
 
 from ddpui.api import rls_api
+from ddpui.core.rls import access_list_service as svc
+from ddpui.core.rls.tasks import REVIEW_LOCK_PREFIX, review_access_list_task
 from ddpui.models.org import Org
 from ddpui.models.org_user import OrgUser
+from ddpui.models.rls import OrgRlsSheet
 from ddpui.models.role_based_access import Role
 from ddpui.tests.api_tests.test_user_org_api import (  # pylint: disable=unused-import
     mock_request,
     seed_db,
 )
+from ddpui.tests.core.rls.test_access_list_service import FakeClient, fake_distinct
 
 pytestmark = pytest.mark.django_db
 
@@ -34,3 +41,69 @@ def test_endpoints_refused_when_row_access_off(admin):  # pylint: disable=redefi
             call()
         assert err.value.status_code == 400
         assert str(err.value) == rls_api.ROW_ACCESS_OFF
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+@patch("ddpui.core.rls.tasks.TaskProgress")
+@patch("ddpui.core.rls.tasks.RedisClient")
+@patch("ddpui.api.rls_api.review_access_list_task")
+@patch("ddpui.api.rls_api.row_access_on", return_value=True)
+def test_upload_is_reviewed_in_celery_and_stored(
+    _row_access_on, mock_task, mock_redis_cls, mock_progress_cls, admin
+):  # pylint: disable=redefined-outer-name
+    mock_redis_cls.get_instance.return_value.set.return_value = True
+    # run the task right away instead of sending it to a worker
+    mock_task.delay.side_effect = review_access_list_task
+    file = SimpleUploadedFile("list.csv", b"email,district\nmember1@test.com,Pune\n")
+
+    response = rls_api.upload_access_list(mock_request(admin), file)
+
+    assert response["data"]["status"] == "reviewing"
+    assert response["data"]["task_id"]
+    draft = OrgRlsSheet.objects.get(org=admin.org, status=OrgRlsSheet.Status.DRAFT)
+    mock_progress_cls.return_value.add.assert_called_with(
+        {"message": "Sheet reviewed", "status": "completed", "upload_id": draft.id}
+    )
+
+
+@patch("ddpui.core.rls.tasks.RedisClient")
+@patch("ddpui.api.rls_api.review_access_list_task")
+@patch("ddpui.api.rls_api.row_access_on", return_value=True)
+def test_second_upload_refused_while_a_review_runs(
+    _row_access_on, mock_task, mock_redis_cls, admin
+):  # pylint: disable=redefined-outer-name
+    # redis-py returns None when SET NX finds the lock already taken
+    mock_redis_cls.get_instance.return_value.set.return_value = None
+    file = SimpleUploadedFile("list.csv", b"email,district\nmember1@test.com,Pune\n")
+
+    with pytest.raises(HttpError) as err:
+        rls_api.upload_access_list(mock_request(admin), file)
+
+    assert err.value.status_code == 409
+    assert str(err.value) == rls_api.REVIEW_RUNNING
+    mock_task.delay.assert_not_called()
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch("ddpui.core.rls.tasks.TaskProgress")
+@patch("ddpui.core.rls.tasks.RedisClient")
+def test_blocked_review_reports_errors_and_frees_the_lock(
+    mock_redis_cls, mock_progress_cls, admin
+):  # pylint: disable=redefined-outer-name
+    redis = mock_redis_cls.get_instance.return_value
+    redis.get.return_value = b"task-1"
+
+    review_access_list_task(
+        "task-1", admin.org.id, admin.id, "list.csv", ["ngo"], [["a@test.com", {"ngo": ["x"]}]]
+    )
+
+    mock_progress_cls.return_value.add.assert_called_with(
+        {
+            "message": "The file has errors and was not saved",
+            "status": "blocked",
+            "errors": [{"message": "Column 'ngo' is not in any table"}],
+        }
+    )
+    redis.delete.assert_called_once_with(f"{REVIEW_LOCK_PREFIX}{admin.org.id}")
+    assert not OrgRlsSheet.objects.filter(org=admin.org).exists()
