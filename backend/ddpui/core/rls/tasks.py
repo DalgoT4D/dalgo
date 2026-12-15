@@ -1,4 +1,4 @@
-"""Celery task that reviews an uploaded access list against the warehouse and stores the draft."""
+"""Celery tasks for access lists: review an upload, and send the invites once a list is saved."""
 
 from typing import Optional
 
@@ -91,3 +91,11 @@ def review_access_list_task(
         # freed before the result is written, so the page never sees a finished review still running
         release_review_lock(org_id, task_id)
     progress.add(result)
+
+
+@app.task
+def invite_people_on_list_task(org_id: int, upload_id: int, inviter_id: int):
+    """Email the invites for a saved list, so a long list doesn't hold up the save request."""
+    inviter = OrgUser.objects.select_related("org").get(id=inviter_id, org_id=org_id)
+    invited = access_list_service.invite_people_on_list(inviter.org, upload_id, inviter)
+    logger.info(f"access list {upload_id}: invited {len(invited)} people in org {org_id}")

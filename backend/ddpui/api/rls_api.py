@@ -18,13 +18,17 @@ from ddpui.core.rls.exceptions import (
 )
 from ddpui.core.rls.row_scope import row_access_on
 from ddpui.core.rls.tasks import (
+    invite_people_on_list_task,
     release_review_lock,
     review_access_list_task,
     review_progress,
     running_review_task_id,
     take_review_lock,
 )
+from ddpui.utils.custom_logger import CustomLogger
 from ddpui.utils.response_wrapper import api_response
+
+logger = CustomLogger("ddpui")
 
 rls_router = Router()
 
@@ -124,12 +128,26 @@ def upload_access_list(
 @has_permission(["can_manage_row_access"])
 @require_row_access
 def save_access_list(request, upload_id: int):
-    """Make the draft the live list and invite people not in the org yet."""
+    """Make the draft the live list, then invite people not in the org yet in the background."""
+    orguser = request.orguser
     try:
-        invited = access_list_service.save_draft(request.orguser, upload_id)
+        to_invite = access_list_service.save_draft(orguser, upload_id)
     except DraftNotCurrentError as err:
         raise HttpError(409, DRAFT_NOT_CURRENT) from err
-    return api_response(success=True, data={"invited": invited}, message="Access list saved")
+    # queued after the save commits, so a failed save sends no emails
+    invites_queued = True
+    if to_invite:
+        try:
+            invite_people_on_list_task.delay(orguser.org.id, upload_id, orguser.id)
+        except Exception as err:  # pylint: disable=broad-except
+            # the list is already live, so report the save as done and only the invites as failed
+            logger.error(f"could not queue access list invites for upload {upload_id}: {err}")
+            invites_queued = False
+    return api_response(
+        success=True,
+        data={"to_invite": to_invite, "invites_queued": invites_queued},
+        message="Access list saved",
+    )
 
 
 @rls_router.delete("/draft/{upload_id}/")
