@@ -276,12 +276,19 @@ export function RowAccessTab() {
     setIsBusy(true);
     try {
       const res = await saveAccessList(draft.upload_id);
-      const invited = res.data?.invited ?? [];
-      toastSuccess.generic(
-        invited.length
-          ? `Access list saved. Invited ${invited.length} ${invited.length === 1 ? 'person' : 'people'}.`
-          : 'Access list saved'
-      );
+      const emailsToInvite = res.data?.emails_to_invite ?? [];
+      if (emailsToInvite.length && res.data?.invites_queued === false) {
+        toastError.api(
+          null,
+          'Access list saved, but the invites could not be sent. Upload and save the list again to send them.'
+        );
+      } else {
+        toastSuccess.generic(
+          emailsToInvite.length
+            ? `Access list saved. Sending invites to ${emailsToInvite.length} ${emailsToInvite.length === 1 ? 'person' : 'people'}.`
+            : 'Access list saved'
+        );
+      }
       trackEvent(ANALYTICS_EVENTS.ACCESS_LIST_SAVED, { upload_id: draft.upload_id });
       setStep('review');
     } catch (error) {

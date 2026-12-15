@@ -194,6 +194,29 @@ def test_sheets_recheck_people_after_someone_joins(
 
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
 @patch.object(svc, "_distinct_values", fake_distinct)
+def test_sheets_drop_people_invited_by_hand_from_will_be_invited(
+    org, people
+):  # pylint: disable=redefined-outer-name
+    content = b"email,district\nnew1@test.com,Pune\nnew2@test.com,Pune\n"
+    upload(people["admin"], "list.csv", content)
+
+    # invited from the Users page while the draft is open
+    Invitation.objects.create(
+        invited_email="New1@test.com",
+        invited_by=people["admin"],
+        invited_in_org=org,
+        invited_on=timezone.now(),
+        invite_code="code-1",
+        invited_new_role=Role.objects.get(slug="member"),
+    )
+
+    review = svc.get_sheets(org)["draft"]["review_result"]
+    kinds = {w["kind"]: w["items"] for w in review["warnings"]}
+    assert kinds["will_be_invited"] == ["new2@test.com"]
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
 @patch("ddpui.core.orguserfunctions.user_notifications")
 def test_save_invites_people_not_in_org(
     _notifications, org, people
@@ -218,10 +241,14 @@ def test_save_invites_people_not_in_org(
     )
 
     draft = upload(admin, "list.csv", content)
-    invited = svc.save_draft(admin, draft.id)
+    emails_to_invite = svc.save_draft(admin, draft.id)
+    # save only lists them; the invites are sent by the background task
+    assert not Invitation.objects.filter(invited_email="new@test.com").exists()
+
+    invited = svc.invite_people_on_list(org, draft.id, admin)
 
     # pending invite is skipped so it isn't emailed again
-    assert invited == ["existing@test.com", "new@test.com"]
+    assert emails_to_invite == invited == ["existing@test.com", "new@test.com"]
     assert Invitation.objects.filter(invited_email="new@test.com", invited_in_org=org).exists()
     # an existing Dalgo user joins at once and their row is linked
     existing = OrgUser.objects.get(org=org, user__email="existing@test.com")

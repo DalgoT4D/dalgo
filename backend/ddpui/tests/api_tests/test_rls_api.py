@@ -18,7 +18,7 @@ from ddpui.tests.api_tests.test_user_org_api import (  # pylint: disable=unused-
     mock_request,
     seed_db,
 )
-from ddpui.tests.core.rls.test_access_list_service import FakeClient, fake_distinct
+from ddpui.tests.core.rls.test_access_list_service import FakeClient, fake_distinct, upload
 
 pytestmark = pytest.mark.django_db
 
@@ -110,3 +110,39 @@ def test_blocked_review_reports_errors_and_frees_the_lock(
     )
     redis.delete.assert_called_once_with(f"{REVIEW_LOCK_PREFIX}{admin.org.id}")
     assert not OrgRlsSheet.objects.filter(org=admin.org).exists()
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+@patch("ddpui.api.rls_api.invite_people_on_list_task")
+@patch("ddpui.api.rls_api.row_access_on", return_value=True)
+def test_save_queues_invites_only_when_someone_needs_one(
+    _row_access_on, mock_task, admin
+):  # pylint: disable=redefined-outer-name
+    nobody_new = upload(admin, "list.csv", b"email,district\nadmin@test.com,Pune\n")
+    response = rls_api.save_access_list(mock_request(admin), nobody_new.id)
+    assert response["data"] == {"emails_to_invite": [], "invites_queued": True}
+    mock_task.delay.assert_not_called()
+
+    someone_new = upload(admin, "list.csv", b"email,district\nmember1@test.com,Pune\n")
+    response = rls_api.save_access_list(mock_request(admin), someone_new.id)
+    assert response["data"] == {"emails_to_invite": ["member1@test.com"], "invites_queued": True}
+    mock_task.delay.assert_called_once_with(admin.org.id, someone_new.id, admin.id)
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+@patch("ddpui.api.rls_api.invite_people_on_list_task")
+@patch("ddpui.api.rls_api.row_access_on", return_value=True)
+def test_save_still_succeeds_when_invites_cannot_be_queued(
+    _row_access_on, mock_task, admin
+):  # pylint: disable=redefined-outer-name
+    mock_task.delay.side_effect = ConnectionError("broker down")
+    draft = upload(admin, "list.csv", b"email,district\nmember1@test.com,Pune\n")
+
+    response = rls_api.save_access_list(mock_request(admin), draft.id)
+
+    assert response["success"] is True
+    assert response["data"] == {"emails_to_invite": ["member1@test.com"], "invites_queued": False}
+    draft.refresh_from_db()
+    assert draft.status == OrgRlsSheet.Status.LIVE
