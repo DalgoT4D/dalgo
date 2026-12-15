@@ -121,12 +121,12 @@ def test_save_queues_invites_only_when_someone_needs_one(
 ):  # pylint: disable=redefined-outer-name
     nobody_new = upload(admin, "list.csv", b"email,district\nadmin@test.com,Pune\n")
     response = rls_api.save_access_list(mock_request(admin), nobody_new.id)
-    assert response["data"] == {"to_invite": [], "invites_queued": True}
+    assert response["data"] == {"emails_to_invite": [], "invites_queued": True}
     mock_task.delay.assert_not_called()
 
     someone_new = upload(admin, "list.csv", b"email,district\nmember1@test.com,Pune\n")
     response = rls_api.save_access_list(mock_request(admin), someone_new.id)
-    assert response["data"] == {"to_invite": ["member1@test.com"], "invites_queued": True}
+    assert response["data"] == {"emails_to_invite": ["member1@test.com"], "invites_queued": True}
     mock_task.delay.assert_called_once_with(admin.org.id, someone_new.id, admin.id)
 
 
@@ -143,6 +143,6 @@ def test_save_still_succeeds_when_invites_cannot_be_queued(
     response = rls_api.save_access_list(mock_request(admin), draft.id)
 
     assert response["success"] is True
-    assert response["data"] == {"to_invite": ["member1@test.com"], "invites_queued": False}
+    assert response["data"] == {"emails_to_invite": ["member1@test.com"], "invites_queued": False}
     draft.refresh_from_db()
     assert draft.status == OrgRlsSheet.Status.LIVE

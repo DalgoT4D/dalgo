@@ -241,14 +241,14 @@ def test_save_invites_people_not_in_org(
     )
 
     draft = upload(admin, "list.csv", content)
-    to_invite = svc.save_draft(admin, draft.id)
+    emails_to_invite = svc.save_draft(admin, draft.id)
     # save only lists them; the invites are sent by the background task
     assert not Invitation.objects.filter(invited_email="new@test.com").exists()
 
     invited = svc.invite_people_on_list(org, draft.id, admin)
 
     # pending invite is skipped so it isn't emailed again
-    assert to_invite == invited == ["existing@test.com", "new@test.com"]
+    assert emails_to_invite == invited == ["existing@test.com", "new@test.com"]
     assert Invitation.objects.filter(invited_email="new@test.com", invited_in_org=org).exists()
     # an existing Dalgo user joins at once and their row is linked
     existing = OrgUser.objects.get(org=org, user__email="existing@test.com")

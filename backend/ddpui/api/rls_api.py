@@ -131,12 +131,12 @@ def save_access_list(request, upload_id: int):
     """Make the draft the live list, then invite people not in the org yet in the background."""
     orguser = request.orguser
     try:
-        to_invite = access_list_service.save_draft(orguser, upload_id)
+        emails_to_invite = access_list_service.save_draft(orguser, upload_id)
     except DraftNotCurrentError as err:
         raise HttpError(409, DRAFT_NOT_CURRENT) from err
     # queued after the save commits, so a failed save sends no emails
     invites_queued = True
-    if to_invite:
+    if emails_to_invite:
         try:
             invite_people_on_list_task.delay(orguser.org.id, upload_id, orguser.id)
         except Exception as err:  # pylint: disable=broad-except
@@ -145,7 +145,7 @@ def save_access_list(request, upload_id: int):
             invites_queued = False
     return api_response(
         success=True,
-        data={"to_invite": to_invite, "invites_queued": invites_queued},
+        data={"emails_to_invite": emails_to_invite, "invites_queued": invites_queued},
         message="Access list saved",
     )
 

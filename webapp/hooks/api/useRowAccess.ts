@@ -42,7 +42,7 @@ export async function uploadAccessList(
 }
 
 export async function saveAccessList(uploadId: number): Promise<{
-  data: { to_invite: string[]; invites_queued: boolean };
+  data: { emails_to_invite: string[]; invites_queued: boolean };
 }> {
   return apiPost(`/api/rls/draft/${uploadId}/save/`, {});
 }

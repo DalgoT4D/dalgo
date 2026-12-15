@@ -276,16 +276,16 @@ export function RowAccessTab() {
     setIsBusy(true);
     try {
       const res = await saveAccessList(draft.upload_id);
-      const toInvite = res.data?.to_invite ?? [];
-      if (toInvite.length && res.data?.invites_queued === false) {
+      const emailsToInvite = res.data?.emails_to_invite ?? [];
+      if (emailsToInvite.length && res.data?.invites_queued === false) {
         toastError.api(
           null,
           'Access list saved, but the invites could not be sent. Upload and save the list again to send them.'
         );
       } else {
         toastSuccess.generic(
-          toInvite.length
-            ? `Access list saved. Sending invites to ${toInvite.length} ${toInvite.length === 1 ? 'person' : 'people'}.`
+          emailsToInvite.length
+            ? `Access list saved. Sending invites to ${emailsToInvite.length} ${emailsToInvite.length === 1 ? 'person' : 'people'}.`
             : 'Access list saved'
         );
       }
