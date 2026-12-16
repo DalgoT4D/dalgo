@@ -1,19 +1,26 @@
 import useSWR from 'swr';
 import { apiDelete, apiGet, apiGetBinary, apiPost, apiPut } from '@/lib/api';
-import type { MemberEntry, RlsReviewProgress, RlsSheets, UploadResponse } from '@/types/row-access';
+import type {
+  MemberEntry,
+  RlsRunningTask,
+  RlsSheets,
+  RlsTaskProgress,
+  SaveResponse,
+  UploadResponse,
+} from '@/types/row-access';
 
 const SHEETS_KEY = '/api/rls/sheets/';
-const REVIEW_POLL_MS = 2000;
+const TASK_POLL_MS = 2000;
 
-// polls the background review until it ends; returns its latest step
-export function useRlsReview(taskId: string | null): RlsReviewProgress | null {
-  const { data } = useSWR<{ progress: RlsReviewProgress[] }>(
-    taskId ? `/api/tasks/${taskId}?hashkey=rls-review-${taskId}` : null,
+// polls the org's background task (review or invites) until it ends; returns its latest step
+export function useRlsTask(task: RlsRunningTask | null): RlsTaskProgress | null {
+  const { data } = useSWR<{ progress: RlsTaskProgress[] }>(
+    task ? `/api/tasks/${task.task_id}?hashkey=rls-${task.kind}-${task.task_id}` : null,
     apiGet,
     {
       refreshInterval: (latest) => {
         const step = latest?.progress?.at(-1);
-        return step && step.status !== 'running' ? 0 : REVIEW_POLL_MS;
+        return step && step.status !== 'running' ? 0 : TASK_POLL_MS;
       },
       revalidateOnFocus: false,
     }
@@ -41,9 +48,7 @@ export async function uploadAccessList(
   return apiPut(`/api/rls/draft/${query}`, formData);
 }
 
-export async function saveAccessList(uploadId: number): Promise<{
-  data: { emails_to_invite: string[]; invites_queued: boolean };
-}> {
+export async function saveAccessList(uploadId: number): Promise<SaveResponse> {
   return apiPost(`/api/rls/draft/${uploadId}/save/`, {});
 }
 

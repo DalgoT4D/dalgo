@@ -14,38 +14,50 @@ from ddpui.utils.taskprogress import TaskProgress
 
 logger = CustomLogger("ddpui.core.rls.tasks")
 
-# the review lock (REVIEW_LOCK_SECONDS) outlives these, so a stuck task can't hold it forever
+# the sheet lock (SHEET_LOCK_SECONDS) outlives these, so a stuck task can't hold it forever
 REVIEW_SOFT_TIME_LIMIT = 9 * 60
 REVIEW_HARD_TIME_LIMIT = 10 * 60
-# one review at a time per org
-REVIEW_LOCK_PREFIX = "rls-review-lock-"
-REVIEW_LOCK_SECONDS = 15 * 60
+INVITE_SOFT_TIME_LIMIT = 9 * 60
+INVITE_HARD_TIME_LIMIT = 10 * 60
+# one sheet task at a time per org: reviewing an upload, or sending the invites after a save
+SHEET_LOCK_PREFIX = "rls-sheet-lock-"
+SHEET_LOCK_SECONDS = 15 * 60
+REVIEW = "review"
+INVITE = "invite"
 # how long the page can still read the result after the task ends
 PROGRESS_SECONDS = 60 * 60
 
 
-def _review_lock_key(org_id: int) -> str:
-    return f"{REVIEW_LOCK_PREFIX}{org_id}"
+def _sheet_lock_key(org_id: int) -> str:
+    return f"{SHEET_LOCK_PREFIX}{org_id}"
 
 
-def take_review_lock(org: Org, task_id: str) -> bool:
-    """True if no other review is running for the org; the timeout frees it if a worker dies."""
+def take_sheet_lock(org: Org, kind: str, task_id: str) -> bool:
+    """True if no other sheet task is running for the org; the timeout frees it if a worker dies."""
     redis = RedisClient.get_instance()
-    return bool(redis.set(_review_lock_key(org.id), task_id, nx=True, ex=REVIEW_LOCK_SECONDS))
+    return bool(
+        redis.set(_sheet_lock_key(org.id), f"{kind}:{task_id}", nx=True, ex=SHEET_LOCK_SECONDS)
+    )
 
 
-def running_review_task_id(org: Org) -> Optional[str]:
-    """The task id of the review running for the org, if any."""
-    task_id = RedisClient.get_instance().get(_review_lock_key(org.id))
-    return task_id.decode() if task_id else None
+def _lock_holder(org_id: int) -> Optional[dict]:
+    held_by = RedisClient.get_instance().get(_sheet_lock_key(org_id))
+    if not held_by:
+        return None
+    kind, task_id = held_by.decode().split(":", 1)
+    return {"kind": kind, "task_id": task_id}
 
 
-def release_review_lock(org_id: int, task_id: str) -> None:
+def running_sheet_task(org: Org) -> Optional[dict]:
+    """{"kind": "review" or "invite", "task_id"} of the task running for the org, if any."""
+    return _lock_holder(org.id)
+
+
+def release_sheet_lock(org_id: int, task_id: str) -> None:
     """Free the lock, but only if this task still holds it."""
-    redis = RedisClient.get_instance()
-    held_by = redis.get(_review_lock_key(org_id))
-    if held_by and held_by.decode() == task_id:
-        redis.delete(_review_lock_key(org_id))
+    holder = _lock_holder(org_id)
+    if holder and holder["task_id"] == task_id:
+        RedisClient.get_instance().delete(_sheet_lock_key(org_id))
 
 
 def review_progress(task_id: str) -> TaskProgress:
@@ -55,6 +67,11 @@ def review_progress(task_id: str) -> TaskProgress:
 
 def review_progress_key(task_id: str) -> str:
     return f"{TaskProgressHashPrefix.RLS_REVIEW}-{task_id}"
+
+
+def invite_progress(task_id: str) -> TaskProgress:
+    """Progress the page polls while the invites for a saved list are sent."""
+    return TaskProgress(task_id, f"{TaskProgressHashPrefix.RLS_INVITE}-{task_id}", PROGRESS_SECONDS)
 
 
 @app.task(soft_time_limit=REVIEW_SOFT_TIME_LIMIT, time_limit=REVIEW_HARD_TIME_LIMIT)
@@ -89,13 +106,30 @@ def review_access_list_task(
         }
     finally:
         # freed before the result is written, so the page never sees a finished review still running
-        release_review_lock(org_id, task_id)
+        release_sheet_lock(org_id, task_id)
     progress.add(result)
 
 
-@app.task
-def invite_people_on_list_task(org_id: int, upload_id: int, inviter_id: int):
-    """Email the invites for a saved list, so a long list doesn't hold up the save request."""
-    inviter = OrgUser.objects.select_related("org").get(id=inviter_id, org_id=org_id)
-    invited = access_list_service.invite_people_on_list(inviter.org, upload_id, inviter)
-    logger.info(f"access list {upload_id}: invited {len(invited)} people in org {org_id}")
+@app.task(soft_time_limit=INVITE_SOFT_TIME_LIMIT, time_limit=INVITE_HARD_TIME_LIMIT)
+def invite_people_on_list_task(task_id: str, org_id: int, upload_id: int, inviter_id: int):
+    """Email the invites for a saved list; the result goes into the task's progress."""
+    progress = invite_progress(task_id)
+    try:
+        inviter = OrgUser.objects.select_related("org").get(id=inviter_id, org_id=org_id)
+        invited, failed = access_list_service.invite_people_on_list(inviter.org, upload_id, inviter)
+        result = {
+            "message": "Invites sent",
+            "status": "completed",
+            "invited": invited,
+            "failed": failed,
+        }
+    except Exception as err:  # pylint: disable=broad-except
+        logger.error(f"access list invites failed for org {org_id}: {err}")
+        result = {
+            "message": "The invites could not be sent. Upload and save the list again to send them.",
+            "status": "failed",
+        }
+    finally:
+        # freed before the result is written, so the page never sees finished invites still running
+        release_sheet_lock(org_id, task_id)
+    progress.add(result)
