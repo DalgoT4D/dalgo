@@ -1,5 +1,6 @@
 """Row access: upload, review, save and discard the org's access list."""
 
+import uuid
 from functools import wraps
 from typing import Optional
 
@@ -17,14 +18,26 @@ from ddpui.core.rls.exceptions import (
     DraftNotCurrentError,
 )
 from ddpui.core.rls.row_scope import row_access_on
+from ddpui.core.rls.tasks import (
+    invite_people_on_list_task,
+    release_review_lock,
+    review_access_list_task,
+    review_progress,
+    running_review_task_id,
+    take_review_lock,
+)
 from ddpui.models.org_user import OrgUser
 from ddpui.models.resource_share import AccessLevel, ResourceType
+from ddpui.utils.custom_logger import CustomLogger
 from ddpui.utils.response_wrapper import api_response
+
+logger = CustomLogger("ddpui")
 
 rls_router = Router()
 
 ROW_ACCESS_OFF = "Turn on row access first"
 DRAFT_NOT_CURRENT = "This draft was already saved or discarded. Reload to see the current one."
+REVIEW_RUNNING = "A sheet is already being reviewed. Wait for it to finish, then try again."
 # a few thousand people with several columns stays well under this
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -41,11 +54,18 @@ def require_row_access(api_endpoint):
     return wrapper
 
 
-@rls_router.get("/status/")
+@rls_router.get("/sheets/")
 @has_permission(["can_manage_row_access"])
-def get_row_access_status(request):
-    """The live list and the current draft."""
-    return api_response(success=True, data=access_list_service.get_status(request.orguser.org))
+def get_row_access_sheets(request):
+    """The live sheet, the current draft, and the review still running, if any."""
+    org = request.orguser.org
+    return api_response(
+        success=True,
+        data={
+            **access_list_service.get_sheets(org),
+            "reviewing_task_id": running_review_task_id(org),
+        },
+    )
 
 
 @rls_router.get("/members/")
@@ -66,11 +86,15 @@ def get_member_list(request, upload_id: int):
 def upload_access_list(
     request, file: UploadedFile = File(...), replace_upload_id: Optional[int] = None
 ):
-    """Upload a CSV; it is reviewed and stored as the draft unless it has blocking errors."""
+    """Upload a CSV: quick checks here, then a Celery task reviews it and stores the draft."""
     if file.size > MAX_UPLOAD_BYTES:
         raise HttpError(400, "The file is larger than 5 MB")
+    org = request.orguser.org
+    # refuse before parsing; take_review_lock below still guards two uploads at the same instant
+    if running_review_task_id(org):
+        raise HttpError(409, REVIEW_RUNNING)
     try:
-        draft = access_list_service.upload_draft(
+        scope_columns, rows = access_list_service.check_upload(
             request.orguser, file.name, file.read(), replace_upload_id
         )
     except DraftNotCurrentError as err:
@@ -87,19 +111,46 @@ def upload_access_list(
             data={"status": "blocked", "errors": err.errors},
             message="The file has errors and was not saved",
         )
-    return api_response(success=True, data={"status": "stored", "upload_id": draft.id})
+
+    task_id = str(uuid.uuid4())
+    if not take_review_lock(org, task_id):
+        raise HttpError(409, REVIEW_RUNNING)
+    try:
+        # so the page has something to show before a worker picks the task up
+        review_progress(task_id).add({"message": "Reviewing your sheet", "status": "running"})
+        review_access_list_task.delay(
+            task_id, org.id, request.orguser.id, file.name, scope_columns, rows, replace_upload_id
+        )
+    except Exception:
+        release_review_lock(org.id, task_id)
+        raise
+    return api_response(success=True, data={"status": "reviewing", "task_id": task_id})
 
 
 @rls_router.post("/draft/{upload_id}/save/")
 @has_permission(["can_manage_row_access"])
 @require_row_access
 def save_access_list(request, upload_id: int):
-    """Make the draft the live list and invite people not in the org yet."""
+    """Make the draft the live list, then invite people not in the org yet in the background."""
+    orguser = request.orguser
     try:
-        invited = access_list_service.save_draft(request.orguser, upload_id)
+        emails_to_invite = access_list_service.save_draft(orguser, upload_id)
     except DraftNotCurrentError as err:
         raise HttpError(409, DRAFT_NOT_CURRENT) from err
-    return api_response(success=True, data={"invited": invited}, message="Access list saved")
+    # queued after the save commits, so a failed save sends no emails
+    invites_queued = True
+    if emails_to_invite:
+        try:
+            invite_people_on_list_task.delay(orguser.org.id, upload_id, orguser.id)
+        except Exception as err:  # pylint: disable=broad-except
+            # the list is already live, so report the save as done and only the invites as failed
+            logger.error(f"could not queue access list invites for upload {upload_id}: {err}")
+            invites_queued = False
+    return api_response(
+        success=True,
+        data={"emails_to_invite": emails_to_invite, "invites_queued": invites_queued},
+        message="Access list saved",
+    )
 
 
 @rls_router.get("/table-status/")

@@ -2,20 +2,38 @@ import useSWR from 'swr';
 import { apiDelete, apiGet, apiGetBinary, apiPost, apiPut } from '@/lib/api';
 import type {
   MemberEntry,
-  RowAccessStatus,
+  RlsReviewProgress,
+  RlsSheets,
   TableAccessStatus,
   UploadResponse,
 } from '@/types/row-access';
 
-const STATUS_KEY = '/api/rls/status/';
+const SHEETS_KEY = '/api/rls/sheets/';
+const REVIEW_POLL_MS = 2000;
 
-export function useRowAccessStatus(enabled: boolean) {
-  const { data, error, isLoading, mutate } = useSWR<{ data: RowAccessStatus }>(
-    enabled ? STATUS_KEY : null,
+// polls the background review until it ends; returns its latest step
+export function useRlsReview(taskId: string | null): RlsReviewProgress | null {
+  const { data } = useSWR<{ progress: RlsReviewProgress[] }>(
+    taskId ? `/api/tasks/${taskId}?hashkey=rls-review-${taskId}` : null,
+    apiGet,
+    {
+      refreshInterval: (latest) => {
+        const step = latest?.progress?.at(-1);
+        return step && step.status !== 'running' ? 0 : REVIEW_POLL_MS;
+      },
+      revalidateOnFocus: false,
+    }
+  );
+  return data?.progress?.at(-1) ?? null;
+}
+
+export function useRlsSheets(enabled: boolean) {
+  const { data, error, isLoading, mutate } = useSWR<{ data: RlsSheets }>(
+    enabled ? SHEETS_KEY : null,
     apiGet,
     { revalidateOnFocus: false }
   );
-  return { status: data?.data, isLoading, isError: !!error, mutate };
+  return { sheets: data?.data, isLoading, isError: !!error, mutate };
 }
 
 // replaceUploadId swaps that draft for the new file, only if the new file passes the checks
@@ -29,7 +47,9 @@ export async function uploadAccessList(
   return apiPut(`/api/rls/draft/${query}`, formData);
 }
 
-export async function saveAccessList(uploadId: number): Promise<{ data: { invited: string[] } }> {
+export async function saveAccessList(uploadId: number): Promise<{
+  data: { emails_to_invite: string[]; invites_queued: boolean };
+}> {
   return apiPost(`/api/rls/draft/${uploadId}/save/`, {});
 }
 

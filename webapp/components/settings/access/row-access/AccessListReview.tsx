@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { AccessListUpload, ReviewItem } from '@/types/row-access';
+import type { ReviewItem, RlsSheet } from '@/types/row-access';
 import {
   DashboardsAffectedDialog,
   DatasetsFilteredDialog,
@@ -10,7 +10,7 @@ import {
 } from './SummaryDialogs';
 
 interface AccessListReviewProps {
-  upload: AccessListUpload;
+  upload: RlsSheet;
 }
 
 type SummaryPopup = 'members' | 'datasets' | 'dashboards';

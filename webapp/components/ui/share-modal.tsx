@@ -743,18 +743,27 @@ export function ShareModal({
                         badge={roleName ?? null}
                         actions={
                           <>
-                            <Select
-                              value={chip.access_level}
-                              onValueChange={(v) => setChipLevel(chip.key, v as AccessLevel)}
-                            >
-                              <SelectTrigger className="h-8 w-auto gap-1 border-0 bg-transparent px-2 text-sm text-gray-700 shadow-none hover:bg-gray-100 focus:ring-0 focus-visible:ring-0">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="view">View</SelectItem>
-                                {!viewOnly && <SelectItem value="edit">Edit</SelectItem>}
-                              </SelectContent>
-                            </Select>
+                            {viewOnly ? (
+                              <span
+                                className="px-2 text-sm text-gray-700"
+                                data-testid={`share-chip-view-only-${chip.key}`}
+                              >
+                                View
+                              </span>
+                            ) : (
+                              <Select
+                                value={chip.access_level}
+                                onValueChange={(v) => setChipLevel(chip.key, v as AccessLevel)}
+                              >
+                                <SelectTrigger className="h-8 w-auto gap-1 border-0 bg-transparent px-2 text-sm text-gray-700 shadow-none hover:bg-gray-100 focus:ring-0 focus-visible:ring-0">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="view">View</SelectItem>
+                                  <SelectItem value="edit">Edit</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            )}
                             <Button
                               variant="ghost"
                               size="icon"
@@ -902,35 +911,42 @@ export function ShareModal({
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <div>
-                                <Select
-                                  value={s.access_level}
-                                  onValueChange={(v) => {
-                                    if (v === 'transfer') {
-                                      setTransferTarget(s);
-                                      return;
-                                    }
-                                    handleRowLevelChange(s, v as AccessLevel);
-                                  }}
-                                  disabled={
-                                    rowBusyId != null &&
-                                    (rowBusyId === s.share_id ||
-                                      (s.share_id === null && rowBusyId === s.principal_id))
-                                  }
-                                >
-                                  <SelectTrigger className="h-8 w-auto gap-1 border-0 bg-transparent px-2 text-sm text-gray-700 shadow-none hover:bg-gray-50 focus:ring-0 focus-visible:ring-0">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem
-                                      value="view"
-                                      disabled={
-                                        s.share_id === null &&
-                                        LEVEL_RANK['view'] <= LEVEL_RANK[s.access_level]
+                                {isMemberRow(s) ? (
+                                  <span
+                                    className="px-2 text-sm text-gray-700"
+                                    data-testid={`share-row-view-only-${s.principal_type}-${s.principal_id}`}
+                                  >
+                                    View
+                                  </span>
+                                ) : (
+                                  <Select
+                                    value={s.access_level}
+                                    onValueChange={(v) => {
+                                      if (v === 'transfer') {
+                                        setTransferTarget(s);
+                                        return;
                                       }
-                                    >
-                                      View
-                                    </SelectItem>
-                                    {!isMemberRow(s) && (
+                                      handleRowLevelChange(s, v as AccessLevel);
+                                    }}
+                                    disabled={
+                                      rowBusyId != null &&
+                                      (rowBusyId === s.share_id ||
+                                        (s.share_id === null && rowBusyId === s.principal_id))
+                                    }
+                                  >
+                                    <SelectTrigger className="h-8 w-auto gap-1 border-0 bg-transparent px-2 text-sm text-gray-700 shadow-none hover:bg-gray-50 focus:ring-0 focus-visible:ring-0">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem
+                                        value="view"
+                                        disabled={
+                                          s.share_id === null &&
+                                          LEVEL_RANK['view'] <= LEVEL_RANK[s.access_level]
+                                        }
+                                      >
+                                        View
+                                      </SelectItem>
                                       <SelectItem
                                         value="edit"
                                         disabled={
@@ -940,27 +956,29 @@ export function ShareModal({
                                       >
                                         Edit
                                       </SelectItem>
-                                    )}
-                                    {isOwnerOrAdmin &&
-                                      s.principal_type === 'user' &&
-                                      s.principal_id != null &&
-                                      s.access_level === 'edit' && (
-                                        <>
-                                          <SelectSeparator />
-                                          <SelectItem value="transfer">
-                                            Transfer ownership
-                                          </SelectItem>
-                                        </>
-                                      )}
-                                  </SelectContent>
-                                </Select>
+                                      {isOwnerOrAdmin &&
+                                        s.principal_type === 'user' &&
+                                        s.principal_id != null &&
+                                        s.access_level === 'edit' && (
+                                          <>
+                                            <SelectSeparator />
+                                            <SelectItem value="transfer">
+                                              Transfer ownership
+                                            </SelectItem>
+                                          </>
+                                        )}
+                                    </SelectContent>
+                                  </Select>
+                                )}
                               </div>
                             </TooltipTrigger>
                             {s.share_id === null && (
                               <TooltipContent className="max-w-xs">
                                 {s.access_level === 'edit'
                                   ? cascadeBlockMessage(s)
-                                  : `Access inherited from a dashboard. You can upgrade to a higher level.`}
+                                  : isMemberRow(s)
+                                    ? 'Access inherited from a dashboard. Members can only have View access.'
+                                    : `Access inherited from a dashboard. You can upgrade to a higher level.`}
                               </TooltipContent>
                             )}
                           </Tooltip>

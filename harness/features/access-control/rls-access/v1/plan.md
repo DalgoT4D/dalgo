@@ -216,9 +216,9 @@ Row access is the last layer. If someone can't open a dashboard, row access neve
 **Example:** The CSV says `pune ` (lowercase, trailing space). The data has `Pune`. Dalgo stores `Pune`. At query time the comparison is a plain `district IN ('Pune')`, which can use an index.
 **Why it matters:** Spec §5 says "case and extra spaces are cleaned automatically, not flagged". Doing it once at upload keeps queries fast and exact.
 
-**D5 — One grouped query per filtered table powers both review and preview.**
-**Example:** For `silt_daily`, Dalgo runs `SELECT district, taluka, COUNT(*) FROM silt_daily GROUP BY district, taluka` once. From that it gets: every real value (for "value not found" and "did you mean"), values no one is assigned (e.g. new district Jalna), and row counts per person for the "everyone at once" table.
-**Why it matters:** 40 people × 18 tables would be 720 count queries. This is 18.
+**D5 — One `SELECT DISTINCT` per scope column per filtered table powers the review.**
+**Example:** For `silt_daily`, Dalgo runs `SELECT DISTINCT district FROM silt_daily` and `SELECT DISTINCT taluka FROM silt_daily`, each capped at 50,000 values. From those it gets every real value (for "value not found" and "did you mean") and values no one is assigned (e.g. new district Jalna).
+**Why it matters:** The queries don't depend on the number of people: 40 people × 18 tables is still one query per table column. A single grouped query per table was measured instead and was about 4× slower on a 10-million-row table (60 s vs 14 s for 133 column reads), so it was dropped.
 
 **D6 — Members view-only is enforced in `access_control`, not by deleting shares.**
 **Example:** Anjali (Member) created "Field visits" in August and has an Edit share on "Monthly review". After release, `get_user_access()` returns View for both. Her Edit share becomes View; she does not lose access to the private "Monthly review".
@@ -623,7 +623,7 @@ row_access_enabled = models.BooleanField(default=False)
 | On   | On     | None yet  | Unlocked: template, upload, preview | Everything          |
 | On   | On     | Saved     | Unlocked                            | Pandharpur only     |
 
-- **Every `/api/rls/` endpoint checks the switch** except `GET /status/` and `PUT /enabled/`. With it off, they return 400 "Turn on row access first". Two read endpoints answer instead of refusing: `/me/` returns `{filtered: false}` and `/table-status/` returns `{filtered: false}`, so Member dashboards and the chart builder keep working.
+- **Every `/api/rls/` endpoint checks the switch** except `GET /sheets/` and `PUT /enabled/`. With it off, they return 400 "Turn on row access first". Two read endpoints answer instead of refusing: `/me/` returns `{filtered: false}` and `/table-status/` returns `{filtered: false}`, so Member dashboards and the chart builder keep working.
 - **Preview needs the switch on.** `preview_headers` checks `row_access_on(org)` instead of only the flag, so with the switch off the headers are ignored (§5.6).
 - **Save and Discard don't change the switch.** It is already on before anything can be uploaded, so the first Save filters Members straight away (after the required preview, §5.7).
 - Turning the switch on or off takes effect on the next request; there is nothing to invalidate (D7). `row_access_on` adds one small query, made once per request, when the route creates a Member's scope.
@@ -833,7 +833,7 @@ File: `ddpui/core/rls/access_list_service.py` (new).
    {"status": "blocked", "errors": [{"check": 2, "message": "Column 'ngo' is not in any table"}]}
    ```
 
-5. **Fetch real values** (D5): for each filtered table, one grouped count over the scope columns it has. Results are capped at 50,000 groups per table. Above that, Dalgo falls back to `SELECT DISTINCT` per column (also capped), and the "everyone at once" counts for that table show "too many to count". These run on the warehouse in a Celery task with progress, so a slow warehouse doesn't time out the upload request.
+5. **Fetch real values** (D5): for each filtered table, one `SELECT DISTINCT` per scope column it has, capped at 50,000 values per column. These run on the warehouse in a Celery task with progress, so a slow warehouse doesn't time out the upload request. The upload request itself only does steps 1–2 (reading the file and its columns) and starts the task, which does steps 3–7; a blocking error found in the task (e.g. a column in no table) comes back through the task's progress. One review runs per org at a time.
 6. **Clean values** (D4): match each value case- and space-insensitively against the real values for that column. Store the data's spelling. Unmatched values are kept as typed and flagged "value not found", with the closest match from `difflib.get_close_matches` ("Ahmednagar" → did you mean "Ahilyanagar"?). For non-text columns, the sheet value goes through the same converter as `coerce` (§5.3) before comparing, so `"101"` matches `101` and `"yes"` matches `true`. Values are still stored as text.
 7. **Store as the draft upload** (§5.1 rule 1), in one transaction:
    - create `OrgAccessListUpload(status="draft")` with `file_name` (the uploaded file's name, e.g. `atecf_access_nov.csv`), `scope_columns`, `review_result` (§5.5) and `uploaded_by`;
@@ -852,7 +852,7 @@ All checks from spec §5. They run on upload only — no daily job.
 | Type          | Stored?                                        | Where the page gets it                                                                           |
 | ------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | **Blocking**  | No. The file is not saved at all (§5.4 step 4) | The upload task's result, shown once right after upload                                          |
-| Warning, Info | Yes, in the draft's `review_result`            | `GET /draft/` or `GET /status/`, so they survive a refresh until the draft is saved or discarded |
+| Warning, Info | Yes, in the draft's `review_result`            | `GET /draft/` or `GET /sheets/`, so they survive a refresh until the draft is saved or discarded |
 
 **Example:** Abhishek uploads a CSV with a column `ngo` that no table has. The page shows "Column 'ngo' is not in any table" and nothing is saved. He fixes the sheet and uploads again; this time it is stored as a draft with 3 warnings, which stay on the page until he saves it, or discards it and uploads a corrected file.
 
@@ -1287,7 +1287,7 @@ Router: `ddpui/api/rls_api.py`, mounted at `/api/rls/`. New permission `can_mana
 
 | Method | Path                                    | What it does                                                                                                                                                                                                              |
 | ------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/status/`                              | Row access switch (`enabled`). Live upload: `file_name`, scope columns, counts, filtered tables (live, from the schema cache), saved by/at, `review_result`                                                               |
+| GET    | `/sheets/`                              | Row access switch (`enabled`). Live upload: `file_name`, scope columns, counts, filtered tables (live, from the schema cache), saved by/at, `review_result`                                                               |
 | PUT    | `/enabled/`                             | Turn the row access switch on or off: `{"enabled": true}` (§5.2). Every other endpoint below returns 400 "Turn on row access first" while it is off, except `/me/` and `/table-status/`, which answer `{filtered: false}` |
 | GET    | `/template/`                            | CSV download (§5.8)                                                                                                                                                                                                       |
 | GET    | `/columns/`                             | Every warehouse table and its columns, from the schema cache, for the column search (§5.8)                                                                                                                                |
@@ -1510,7 +1510,7 @@ The two missing access checks (§5.10) exist today without row access, so they s
 | Resolve a Member's scope             | < 5 ms, once per request                               | One indexed query; only when a query touches the warehouse                          |
 | Column lookup                        | < 5 ms cached; one inspector call per table per 10 min | Redis                                                                               |
 | Added to a chart query               | < 50 ms                                                | `IN` conditions; recommend indexes on scope columns in large tables (handover note) |
-| Upload review for ATECF (~18 tables) | < 30 s, in a Celery task with progress                 | One grouped query per filtered table                                                |
+| Upload review for ATECF (~18 tables) | < 30 s, in a Celery task with progress                 | One `SELECT DISTINCT` per scope column per filtered table                           |
 
 ---
 
