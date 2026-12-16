@@ -135,6 +135,8 @@ def _tables_with_columns(warehouse_client, scope_columns: list[str]) -> dict[str
             schema=schema
         )
         for table_name in table_names:
+            # BigQuery with no default dataset lists tables as "dataset.table"
+            table_name = table_name.removeprefix(f"{schema}.")
             try:
                 table_columns = inspector.get_columns(table_name=table_name, schema=schema)
             except Exception:  # pylint: disable=broad-except
