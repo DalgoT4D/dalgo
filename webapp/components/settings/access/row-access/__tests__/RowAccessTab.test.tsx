@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RowAccessTab } from '../RowAccessTab';
+import type { RlsRunningTask, RlsSheets, RlsTaskProgress } from '@/types/row-access';
 
 // ============ Mocks ============
 
@@ -21,15 +22,15 @@ jest.mock('@/hooks/api/useAccess', () => ({
 }));
 import { updateRowAccess } from '@/hooks/api/useAccess';
 
+let runningTask: RlsRunningTask | null = null;
+let taskProgress: RlsTaskProgress | null = null;
+
 jest.mock('@/hooks/api/useRowAccess', () => ({
-  useRlsSheets: (): {
-    sheets: { live: null; draft: null; reviewing_task_id: null };
-    mutate: jest.Mock;
-  } => ({
-    sheets: { live: null, draft: null, reviewing_task_id: null },
+  useRlsSheets: (): { sheets: RlsSheets; mutate: jest.Mock } => ({
+    sheets: { live: null, draft: null, running_task: runningTask },
     mutate: jest.fn(),
   }),
-  useRlsReview: (): null => null,
+  useRlsTask: (): RlsTaskProgress | null => taskProgress,
   uploadAccessList: jest.fn(),
 }));
 import { uploadAccessList } from '@/hooks/api/useRowAccess';
@@ -45,6 +46,8 @@ describe('RowAccessTab', () => {
     jest.clearAllMocks();
     (updateRowAccess as jest.Mock).mockResolvedValue(true);
     rowAccessEnabled = false;
+    runningTask = null;
+    taskProgress = null;
   });
 
   it('starts off and turns row access on', async () => {
@@ -87,5 +90,16 @@ describe('RowAccessTab', () => {
       'Only .csv files can be uploaded'
     );
     expect(uploadAccessList).not.toHaveBeenCalled();
+  });
+
+  it('pauses uploading while invites from a save are being sent', () => {
+    rowAccessEnabled = true;
+    runningTask = { kind: 'invite', task_id: 'task-1' };
+    taskProgress = { status: 'running', message: 'Sending invites' };
+    render(<RowAccessTab />);
+
+    expect(screen.getByTestId('row-access-upload-btn')).toBeDisabled();
+    expect(screen.getByTestId('row-access-upload-btn')).toHaveTextContent('SENDING INVITES…');
+    expect(screen.getByTestId('row-access-inviting')).toBeInTheDocument();
   });
 });

@@ -604,26 +604,37 @@ def emails_to_invite(org: Org, upload_id: int) -> list[str]:
     return sorted(emails - _pending_invite_emails(org))
 
 
-def invite_people_on_list(org: Org, upload_id: int, inviter: OrgUser) -> list[str]:
-    """Invite, as Members, everyone on the list who isn't in the org yet."""
+def invite_people_on_list(
+    org: Org, upload_id: int, inviter: OrgUser
+) -> tuple[list[str], list[str]]:
+    """Invite, as Members, everyone on the list who isn't in the org yet; returns (invited, failed)."""
     member_role = Role.objects.get(slug=RoleSlug.MEMBER)
 
-    invited = []
+    invited, failed = [], []
     for email in emails_to_invite(org, upload_id):
-        _, error = invite_user_to_org(
-            org,
-            inviter,
-            NewInvitationSchema(invited_email=email, invited_role_uuid=member_role.uuid),
-        )
-        if error:
-            logger.warning(f"access list invite to {email} failed: {error}")
-            continue
-        invited.append(email)
-        # an existing Dalgo user is added to the org at once
+        try:
+            # a failed email rolls back the Invitation or OrgUser, so the next save retries them
+            with transaction.atomic():
+                _, error = invite_user_to_org(
+                    org,
+                    inviter,
+                    NewInvitationSchema(invited_email=email, invited_role_uuid=member_role.uuid),
+                )
+        except Exception as err:  # pylint: disable=broad-except
+            # one failed email (e.g. SES down) must not stop the other invites
+            logger.warning(f"access list invite to {email} failed: {err}")
+            failed.append(email)
+        else:
+            # a returned error, e.g. they joined meanwhile, needs no email and isn't a failure
+            if error:
+                logger.info(f"access list invite to {email} skipped: {error}")
+            else:
+                invited.append(email)
+        # an existing Dalgo user is added to the org at once; also links someone who joined meanwhile
         new_orguser = OrgUser.objects.filter(org=org, user__email__iexact=email).first()
         if new_orguser:
             link_rows_to_orguser(org, email, new_orguser)
-    return invited
+    return invited, failed
 
 
 def link_rows_to_orguser(org: Org, email: str, orguser: OrgUser) -> None:
