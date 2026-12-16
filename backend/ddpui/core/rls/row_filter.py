@@ -38,16 +38,16 @@ CONVERTERS = {
 
 def coerce(values: list[str], col_type: Optional[str]) -> list:
     """Sheet values in the column's type; values that don't convert are dropped, never guessed."""
-    convert = CONVERTERS.get(col_type)
-    if convert is None:
+    converter = CONVERTERS.get(col_type)
+    if converter is None:
         return []
-    out = []
+    converted_values = []
     for value in values:
         try:
-            out.append(convert(value))
+            converted_values.append(converter(value))
         except (ValueError, ArithmeticError):
             continue
-    return out
+    return converted_values
 
 
 def condition_for(scope: RowScope, db_schema: str, db_table: str) -> Optional[ColumnElement]:
@@ -72,39 +72,47 @@ def build_condition(scope: RowScope, live_columns: dict[str, str]) -> Optional[C
         return None
 
     # match names ignoring case, but write the warehouse's real spelling in the SQL
-    by_lower: dict[str, list[tuple[str, str]]] = {}
-    for name, col_type in live_columns.items():
-        by_lower.setdefault(name.lower(), []).append((name, col_type))
+    columns_by_lowercase_name: dict[str, list[tuple[str, str]]] = {}
+    for column_name, column_type in live_columns.items():
+        columns_by_lowercase_name.setdefault(column_name.lower(), []).append(
+            (column_name, column_type)
+        )
 
     # a scope column the table doesn't have is ignored
-    present = [col for col in scope.scope_columns if col in by_lower]
-    if not present:
+    scope_columns_in_table = [
+        scope_column
+        for scope_column in scope.scope_columns
+        if scope_column in columns_by_lowercase_name
+    ]
+    if not scope_columns_in_table:
         return None
     # "district" and "District" both on one table: can't tell which is meant
-    if any(len(by_lower[col]) > 1 for col in present):
+    if any(
+        len(columns_by_lowercase_name[scope_column]) > 1 for scope_column in scope_columns_in_table
+    ):
         return false()
 
-    rule_clauses = []
+    rule_conditions = []
     for rule in scope.rows:
-        parts = []
-        blank = False
-        for col in present:
+        column_conditions = []
+        rule_matches_nothing = False
+        for scope_column in scope_columns_in_table:
             # a missing key counts as blank, so broken data shows less, never more
-            values = rule.get(col, [])
-            if values == EVERY_VALUE:
+            allowed_values = rule.get(scope_column, [])
+            if allowed_values == EVERY_VALUE:
                 continue
-            real_name, col_type = by_lower[col][0]
-            typed = coerce(values, col_type) if values else []
+            warehouse_column_name, column_type = columns_by_lowercase_name[scope_column][0]
+            typed_values = coerce(allowed_values, column_type) if allowed_values else []
             # blank, or nothing converts to the column's type: this rule matches nothing
-            if not typed:
-                blank = True
+            if not typed_values:
+                rule_matches_nothing = True
                 break
-            parts.append(column(real_name).in_(typed))
-        if blank:
+            column_conditions.append(column(warehouse_column_name).in_(typed_values))
+        if rule_matches_nothing:
             continue
-        if not parts:
+        if not column_conditions:
             # this rule allows every row of this table
             return None
-        rule_clauses.append(and_(*parts))
+        rule_conditions.append(and_(*column_conditions))
 
-    return or_(*rule_clauses) if rule_clauses else false()
+    return or_(*rule_conditions) if rule_conditions else false()

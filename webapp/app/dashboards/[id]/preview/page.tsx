@@ -46,8 +46,8 @@ export default function RowAccessPreviewPage() {
         </button>
       </div>
       <div className="flex-1 min-h-0">
-        {/* embed mode: no filters panel and no links out of the preview */}
-        <DashboardNativeView dashboardId={dashboardId} isEmbedMode />
+        {/* title, filters and tabs as the Member sees them; no toolbar and no links out of the preview */}
+        <DashboardNativeView dashboardId={dashboardId} showMinimalHeader isRowAccessPreview />
       </div>
     </div>
   );

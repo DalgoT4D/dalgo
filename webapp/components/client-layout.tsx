@@ -80,6 +80,20 @@ export function ClientLayout({ children }: ClientLayoutProps) {
     );
   }
 
+  // Row access preview (/dashboards/{id}/preview): an Admin sees a dashboard as one Member would,
+  // in its own tab. Still behind AuthGuard (its API calls run as the signed-in Admin), but with no
+  // app header or sidebar, so it looks like the public dashboard page.
+  if (/^\/dashboards\/\d+\/preview\/?$/.test(pathname)) {
+    return (
+      <div id="client-layout-row-access-preview">
+        <AuthGuard>
+          {children}
+          <Toaster richColors position="top-center" />
+        </AuthGuard>
+      </div>
+    );
+  }
+
   // Protected routes - require authentication and include main layout
   return (
     <div id="client-layout-protected-route">
