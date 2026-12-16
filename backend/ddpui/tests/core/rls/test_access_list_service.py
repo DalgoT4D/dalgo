@@ -245,15 +245,48 @@ def test_save_invites_people_not_in_org(
     # save only lists them; the invites are sent by the background task
     assert not Invitation.objects.filter(invited_email="new@test.com").exists()
 
-    invited = svc.invite_people_on_list(org, draft.id, admin)
+    invited, failed = svc.invite_people_on_list(org, draft.id, admin)
 
     # pending invite is skipped so it isn't emailed again
     assert emails_to_invite == invited == ["existing@test.com", "new@test.com"]
+    assert failed == []
     assert Invitation.objects.filter(invited_email="new@test.com", invited_in_org=org).exists()
     # an existing Dalgo user joins at once and their row is linked
     existing = OrgUser.objects.get(org=org, user__email="existing@test.com")
     assert existing.new_role.slug == "member"
     assert OrgRls.objects.get(sheet=draft, orguser=existing).email is None
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
+@patch("ddpui.core.orguserfunctions.user_notifications")
+def test_failed_invite_email_does_not_stop_the_others(
+    notifications, org, people
+):  # pylint: disable=redefined-outer-name
+    admin = people["admin"]
+    other_org = Org.objects.create(name="Other Org", slug="other-org")
+    _orguser(other_org, "existing@test.com", "member")
+    notifications.send_added_to_org.side_effect = RuntimeError("SES is down")
+
+    def send_invite_user(to_email, *args, **kwargs):
+        if to_email == "broken@test.com":
+            raise RuntimeError("SES is down")
+
+    notifications.send_invite_user.side_effect = send_invite_user
+    content = b"email,district\nbroken@test.com,Pune\nexisting@test.com,Pune\nnew@test.com,Pune\n"
+    draft = upload(admin, "list.csv", content)
+    svc.save_draft(admin, draft.id)
+
+    invited, failed = svc.invite_people_on_list(org, draft.id, admin)
+
+    # the first two emails fail; new@ is still invited
+    assert invited == ["new@test.com"]
+    assert failed == ["broken@test.com", "existing@test.com"]
+    assert Invitation.objects.filter(invited_email="new@test.com", invited_in_org=org).exists()
+    # failed people leave nothing behind, so the next save invites them again
+    assert not Invitation.objects.filter(invited_email="broken@test.com").exists()
+    assert not OrgUser.objects.filter(org=org, user__email="existing@test.com").exists()
+    assert svc.emails_to_invite(org, draft.id) == ["broken@test.com", "existing@test.com"]
 
 
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())

@@ -12,14 +12,14 @@ import {
   downloadAccessTemplate,
   saveAccessList,
   uploadAccessList,
-  useRlsReview,
   useRlsSheets,
+  useRlsTask,
 } from '@/hooks/api/useRowAccess';
 import { trackEvent } from '@/lib/analytics';
 import { toastError, toastSuccess } from '@/lib/toast';
 import { ANALYTICS_EVENTS } from '@/constants/analytics';
-import type { BlockingError, RlsSheet } from '@/types/row-access';
-import { AccessListReview } from './AccessListReview';
+import type { BlockingError, RlsRunningTask, RlsSheet, RlsTaskProgress } from '@/types/row-access';
+import { AccessListReview, plural } from './AccessListReview';
 import { MemberList } from './MemberList';
 
 type DraftStep = 'review' | 'members';
@@ -103,10 +103,12 @@ function DraftFooter({
 
 function SavedFileActions({
   isBusy,
+  busyLabel,
   onDownload,
   onUpdateFile,
 }: {
   isBusy: boolean;
+  busyLabel: string;
   onDownload: () => void;
   onUpdateFile: () => void;
 }) {
@@ -129,10 +131,26 @@ function SavedFileActions({
         disabled={isBusy}
         data-testid="row-access-upload-btn"
       >
-        {isBusy ? 'CHECKING…' : 'UPDATE FILE'}
+        {isBusy ? busyLabel : 'UPDATE FILE'}
       </Button>
     </span>
   );
+}
+
+// toast for the invites sent after a save
+function reportInvites(progress: RlsTaskProgress) {
+  const invited = progress.invited ?? [];
+  const failed = progress.failed ?? [];
+  if (progress.status !== 'completed') {
+    toastError.api(null, progress.message);
+  } else if (failed.length) {
+    toastError.api(
+      null,
+      `${plural(failed.length, 'invite', 'invites')} could not be sent: ${failed.join(', ')}. Upload and save the list again to send them.`
+    );
+  } else if (invited.length) {
+    toastSuccess.generic(`Invites sent to ${plural(invited.length, 'person', 'people')}.`);
+  }
 }
 
 function formatWhen(iso: string | null): string {
@@ -192,8 +210,8 @@ export function RowAccessTab() {
   // an unsaved upload is reviewed first, then its member list is checked before saving
   const [step, setStep] = useState<DraftStep>('review');
   const [blockingErrors, setBlockingErrors] = useState<BlockingError[]>([]);
-  // the upload this page started; after a refresh, /sheets/ tells us about a running review
-  const [startedTaskId, setStartedTaskId] = useState<string | null>(null);
+  // the task this page started; after a refresh, /sheets/ tells us about a running one
+  const [startedTask, setStartedTask] = useState<RlsRunningTask | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const draft = sheets?.draft ?? null;
@@ -201,25 +219,34 @@ export function RowAccessTab() {
   // the review shows the draft when there is one, otherwise the saved list
   const shown = draft ?? live;
 
-  const reviewTaskId = startedTaskId ?? sheets?.reviewing_task_id ?? null;
-  const review = useRlsReview(reviewTaskId);
-  const isReviewing = reviewTaskId !== null && (review === null || review.status === 'running');
-  const isWorking = isBusy || isReviewing;
+  // one task at a time per org: reviewing an upload, or sending the invites after a save
+  const runningTask = startedTask ?? sheets?.running_task ?? null;
+  // a string, so the effect below doesn't re-run when the same task comes from /sheets/
+  const runningKind = runningTask?.kind ?? null;
+  const progress = useRlsTask(runningTask);
+  const isTaskRunning =
+    runningTask !== null && (progress === null || progress.status === 'running');
+  const isReviewing = isTaskRunning && runningKind === 'review';
+  const isInviting = isTaskRunning && runningKind === 'invite';
+  const isWorking = isBusy || isTaskRunning;
+  const busyLabel = isInviting ? 'SENDING INVITES…' : 'CHECKING…';
 
-  // the background review has ended: show how it went, once
+  // the background task has ended: show how it went, once
   useEffect(() => {
-    if (!review || review.status === 'running') return;
-    if (review.status === 'completed') {
+    if (!progress || progress.status === 'running') return;
+    if (runningKind === 'invite') {
+      reportInvites(progress);
+    } else if (progress.status === 'completed') {
       toastSuccess.generic('Access list uploaded. Review it, then save.');
-      trackEvent(ANALYTICS_EVENTS.ACCESS_LIST_UPLOADED, { upload_id: review.upload_id });
-    } else if (review.status === 'blocked') {
-      setBlockingErrors(review.errors ?? []);
+      trackEvent(ANALYTICS_EVENTS.ACCESS_LIST_UPLOADED, { upload_id: progress.upload_id });
+    } else if (progress.status === 'blocked') {
+      setBlockingErrors(progress.errors ?? []);
     } else {
-      toastError.api(null, review.message);
+      toastError.api(null, progress.message);
     }
-    setStartedTaskId(null);
+    setStartedTask(null);
     mutateSheets();
-  }, [review, mutateSheets]);
+  }, [progress, runningKind, mutateSheets]);
 
   const saveEnabled = async (next: boolean) => {
     setIsSaving(true);
@@ -260,7 +287,7 @@ export function RowAccessTab() {
         setBlockingErrors(res.data.errors);
       } else {
         // the review runs in the background; the effect above reports its result
-        setStartedTaskId(res.data.task_id);
+        setStartedTask({ kind: 'review', task_id: res.data.task_id });
       }
     } catch (error) {
       toastError.api(error, 'Upload failed');
@@ -277,17 +304,19 @@ export function RowAccessTab() {
     try {
       const res = await saveAccessList(draft.upload_id);
       const emailsToInvite = res.data?.emails_to_invite ?? [];
-      if (emailsToInvite.length && res.data?.invites_queued === false) {
+      if (res.data?.task_id) {
+        // the invites are sent in the background; the effect above reports the result
+        setStartedTask({ kind: 'invite', task_id: res.data.task_id });
+        toastSuccess.generic(
+          `Access list saved. Sending invites to ${plural(emailsToInvite.length, 'person', 'people')}.`
+        );
+      } else if (emailsToInvite.length) {
         toastError.api(
           null,
           'Access list saved, but the invites could not be sent. Upload and save the list again to send them.'
         );
       } else {
-        toastSuccess.generic(
-          emailsToInvite.length
-            ? `Access list saved. Sending invites to ${emailsToInvite.length} ${emailsToInvite.length === 1 ? 'person' : 'people'}.`
-            : 'Access list saved'
-        );
+        toastSuccess.generic('Access list saved');
       }
       trackEvent(ANALYTICS_EVENTS.ACCESS_LIST_SAVED, { upload_id: draft.upload_id });
       setStep('review');
@@ -366,6 +395,7 @@ export function RowAccessTab() {
                   !draft && (
                     <SavedFileActions
                       isBusy={isWorking}
+                      busyLabel={busyLabel}
                       onDownload={handleTemplate}
                       onUpdateFile={() => fileInput.current?.click()}
                     />
@@ -384,7 +414,7 @@ export function RowAccessTab() {
                     data-testid="row-access-upload-btn"
                   >
                     <Upload className="h-4 w-4 mr-2" />
-                    {isWorking ? 'Checking…' : 'Upload CSV'}
+                    {isWorking ? busyLabel : 'Upload CSV'}
                   </Button>
                   <Button
                     variant="outline"
@@ -407,6 +437,13 @@ export function RowAccessTab() {
               <p className="text-sm text-muted-foreground" data-testid="row-access-reviewing">
                 Checking your sheet against your data. This can take a minute; you can leave this
                 page and come back.
+              </p>
+            )}
+
+            {isInviting && (
+              <p className="text-sm text-muted-foreground" data-testid="row-access-inviting">
+                Sending invites to the new people on the list. Uploading is paused until this
+                finishes; you can leave this page and come back.
               </p>
             )}
 
