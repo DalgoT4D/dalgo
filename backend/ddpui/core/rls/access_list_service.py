@@ -13,7 +13,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from sqlalchemy import column, distinct, select, table
 
-from ddpui.core.rls import schema_cache
+from ddpui.core.rls import audit_log, schema_cache
 from ddpui.core.rls.constants import EVERY_VALUE
 from ddpui.core.rls.row_scope import row_access_on
 from ddpui.core.rls.exceptions import (
@@ -578,6 +578,14 @@ def store_draft(
         raise
     # previewing this draft should use today's columns
     schema_cache.forget_org(org.id)
+    audit_log.log_row_access(
+        org,
+        orguser,
+        audit_log.UPLOADED,
+        draft.id,
+        file_name=draft.file_name,
+        people=len(_emails_on_sheet(draft)),
+    )
     return draft
 
 
@@ -593,7 +601,18 @@ def save_draft(orguser: OrgUser, upload_id: int) -> list[str]:
             raise DraftNotCurrentError()
     # the new list may use columns dbt just renamed or added
     schema_cache.forget_org(org.id)
-    return emails_to_invite(org, upload_id)
+    emails = emails_to_invite(org, upload_id)
+    live_sheet = OrgRlsSheet.objects.get(id=upload_id)
+    audit_log.log_row_access(
+        org,
+        orguser,
+        audit_log.SAVED,
+        upload_id,
+        file_name=live_sheet.file_name,
+        people=len(_emails_on_sheet(live_sheet)),
+        emails_to_invite=len(emails),
+    )
+    return emails
 
 
 def emails_to_invite(org: Org, upload_id: int) -> list[str]:
@@ -649,11 +668,13 @@ def link_rows_to_orguser(org: Org, email: str, orguser: OrgUser) -> None:
 def discard_draft(orguser: OrgUser, upload_id: int) -> None:
     """Delete the draft and its rows if it is still the org's draft."""
     org = orguser.org
-    deleted, _ = OrgRlsSheet.objects.filter(
-        id=upload_id, org=org, status=OrgRlsSheet.Status.DRAFT
-    ).delete()
+    draft = OrgRlsSheet.objects.filter(id=upload_id, org=org, status=OrgRlsSheet.Status.DRAFT)
+    # read before the delete, for the audit log
+    file_name = draft.values_list("file_name", flat=True).first()
+    deleted, _ = draft.delete()
     if deleted == 0:
         raise DraftNotCurrentError()
+    audit_log.log_row_access(org, orguser, audit_log.DISCARDED, upload_id, file_name=file_name)
 
 
 def _emails_on_sheet(sheet: OrgRlsSheet) -> set[str]:

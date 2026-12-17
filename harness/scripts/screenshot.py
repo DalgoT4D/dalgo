@@ -4,7 +4,7 @@ Dalgo docs screenshot engine.
 
 Loads YAML recipes from scripts/recipes/ and executes them against a logged-in
 Playwright session. Each recipe describes the user flows for one product feature
-as a list of `flows`, each containing `steps` (navigate, click, wait, snap, press).
+as a list of `flows`, each containing `steps` (navigate, click, wait, snap, press, scroll_to).
 
 Usage:
     uv run python scripts/screenshot.py              # run all recipes
@@ -129,6 +129,37 @@ def execute_step(page: Page, step: dict, feature: str, output_dir: str):
 
     if "press" in step:
         page.keyboard.press(step["press"])
+        return
+
+    if "hide_emails" in step:
+        # published images must not show real people: the logged-in admin becomes
+        # admin@example.org and every other email a numbered member, consistently
+        page.evaluate(
+            """(adminEmail) => {
+                const fake = new Map([[adminEmail.toLowerCase(), 'admin@example.org']]);
+                let members = 0;
+                const pattern = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g;
+                const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    node.textContent = node.textContent.replace(pattern, (email) => {
+                        const key = email.toLowerCase();
+                        if (!fake.has(key)) fake.set(key, `member${++members}@example.org`);
+                        return fake.get(key);
+                    });
+                }
+            }""",
+            EMAIL,
+        )
+        return
+
+    if "scroll_to" in step:
+        # brings a section into view, for pages that scroll inside their own panel
+        loc = page.locator(step["scroll_to"])
+        if loc.count() == 0:
+            raise RuntimeError(f"scroll_to selector not found: {step['scroll_to']}")
+        # top of the section at the top of the view, so what follows it is in the shot too
+        loc.first.evaluate("el => el.scrollIntoView({block: 'start'})")
+        page.wait_for_timeout(500)
         return
 
     if "snap" in step:

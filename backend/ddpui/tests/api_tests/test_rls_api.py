@@ -222,6 +222,41 @@ def test_invite_task_reports_the_result_and_frees_the_lock(
     assert f"{SHEET_LOCK_PREFIX}{admin.org.id}" not in redis.store
 
 
+@patch("ddpui.core.rls.audit_log.create_audit_log")
+@patch("ddpui.core.rls.tasks.TaskProgress")
+@patch("ddpui.core.rls.tasks.RedisClient")
+def test_invite_task_is_audit_logged_with_failed_emails(
+    mock_redis_cls, _progress, mock_audit, admin
+):  # pylint: disable=redefined-outer-name
+    mock_redis_cls.get_instance.return_value = FakeRedis()
+
+    with patch.object(
+        svc, "invite_people_on_list", return_value=(["new1@test.com"], ["new2@test.com"])
+    ):
+        invite_people_on_list_task("task-1", admin.org.id, 7, admin.id)
+    with patch.object(svc, "invite_people_on_list", side_effect=RuntimeError("SES down")):
+        invite_people_on_list_task("task-2", admin.org.id, 7, admin.id)
+
+    calls = [call.kwargs for call in mock_audit.call_args_list]
+    assert [(c["action"], c["resource_id"], c["orguser"], c["resource_fields"]) for c in calls] == [
+        (
+            "execute",
+            "7",
+            admin,
+            {"event": "invites_sent", "invited": 1, "failed": ["new2@test.com"]},
+        ),
+        (
+            "execute",
+            "7",
+            admin,
+            {
+                "event": "invites_sent",
+                "error": "The invites could not be sent. Upload and save the list again to send them.",
+            },
+        ),
+    ]
+
+
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
 @patch.object(svc, "_distinct_values", fake_distinct)
 @patch("ddpui.core.rls.tasks.RedisClient")
