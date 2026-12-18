@@ -16,6 +16,7 @@ from ddpui.schemas.org_preferences_schema import (
     UpdateRowAccessSchema,
 )
 from ddpui.core.notifications.notifications_functions import create_notification
+from ddpui.core.rls import audit_log
 from ddpui.schemas.notifications_api_schemas import NotificationDataSchema
 from django.db import transaction
 from ddpui.auth import has_permission
@@ -182,8 +183,17 @@ def update_row_access(request, payload: UpdateRowAccessSchema):
     orguser: OrgUser = request.orguser
 
     org_preferences, _ = OrgPreferences.objects.get_or_create(org=orguser.org)
+    was_enabled = org_preferences.row_access_enabled
     org_preferences.row_access_enabled = payload.enabled
     org_preferences.save(update_fields=["row_access_enabled"])
+
+    if was_enabled != payload.enabled:
+        audit_log.log_row_access(
+            orguser.org,
+            orguser,
+            audit_log.TURNED_ON if payload.enabled else audit_log.TURNED_OFF,
+            enabled={"old": was_enabled, "new": payload.enabled},
+        )
 
     return {"success": True, "res": org_preferences.to_json()}
 

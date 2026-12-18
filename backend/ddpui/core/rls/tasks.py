@@ -3,7 +3,7 @@
 from typing import Optional
 
 from ddpui.celery import app
-from ddpui.core.rls import access_list_service
+from ddpui.core.rls import access_list_service, audit_log
 from ddpui.core.rls.exceptions import AccessListBlockedError
 from ddpui.models.org import Org
 from ddpui.models.org_user import OrgUser
@@ -114,6 +114,7 @@ def review_access_list_task(
 def invite_people_on_list_task(task_id: str, org_id: int, upload_id: int, inviter_id: int):
     """Email the invites for a saved list; the result goes into the task's progress."""
     progress = invite_progress(task_id)
+    inviter = None
     try:
         inviter = OrgUser.objects.select_related("org").get(id=inviter_id, org_id=org_id)
         invited, failed = access_list_service.invite_people_on_list(inviter.org, upload_id, inviter)
@@ -123,13 +124,18 @@ def invite_people_on_list_task(task_id: str, org_id: int, upload_id: int, invite
             "invited": invited,
             "failed": failed,
         }
+        audit_fields = {"invited": len(invited), "failed": failed}
     except Exception as err:  # pylint: disable=broad-except
         logger.error(f"access list invites failed for org {org_id}: {err}")
         result = {
             "message": "The invites could not be sent. Upload and save the list again to send them.",
             "status": "failed",
         }
+        audit_fields = {"error": result["message"]}
     finally:
         # freed before the result is written, so the page never sees finished invites still running
         release_sheet_lock(org_id, task_id)
+    org = inviter.org if inviter else Org.objects.filter(id=org_id).first()
+    if org:
+        audit_log.log_row_access(org, inviter, audit_log.INVITES_SENT, upload_id, **audit_fields)
     progress.add(result)

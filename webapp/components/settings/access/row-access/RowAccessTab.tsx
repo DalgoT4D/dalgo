@@ -5,6 +5,7 @@ import { Download, FileText, TriangleAlert, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
+import { buildDocsUrl } from '@/components/ui/docs-link';
 import { useOrgPreferences } from '@/hooks/api/useNotifications';
 import { updateRowAccess } from '@/hooks/api/useAccess';
 import {
@@ -26,6 +27,8 @@ import { MemberList } from './MemberList';
 type DraftStep = 'review' | 'members';
 
 const ONLY_CSV_MESSAGE = 'Only .csv files can be uploaded';
+// null when no docs site is configured, so the link is left out
+const docsUrl = buildDocsUrl('/settings/row-access');
 
 interface DraftFooterProps {
   step: DraftStep;
@@ -364,6 +367,17 @@ export function RowAccessTab() {
               Restrict the data members can see on shared dashboards based on their assigned access
               rules. Members will have view-only access.
             </p>
+            {docsUrl && (
+              <a
+                href={docsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm font-medium text-primary hover:underline mt-1 inline-block"
+                data-testid="row-access-docs-link"
+              >
+                Learn how it works
+              </a>
+            )}
           </div>
           <Switch
             id="row-access-switch"

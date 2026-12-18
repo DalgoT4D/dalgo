@@ -171,6 +171,35 @@ def test_upload_save_discard(org, people):  # pylint: disable=redefined-outer-na
 
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
 @patch.object(svc, "_distinct_values", fake_distinct)
+@patch("ddpui.core.rls.audit_log.create_audit_log")
+def test_upload_save_and_discard_are_audit_logged(
+    mock_audit, org, people
+):  # pylint: disable=redefined-outer-name
+    admin = people["admin"]
+    # new@test.com has two rows but is one person
+    content = b"email,district\nmember1@test.com,Pune\nnew@test.com,Pune\nnew@test.com,Nashik\n"
+
+    first = upload(admin, "list_v1.csv", content)
+    svc.save_draft(admin, first.id)
+    second = upload(admin, "list_v2.csv", content)
+    svc.discard_draft(admin, second.id)
+
+    calls = [call.kwargs for call in mock_audit.call_args_list]
+    assert [(c["action"], c["resource_id"], c["resource_fields"]) for c in calls] == [
+        ("create", str(first.id), {"event": "uploaded", "file_name": "list_v1.csv", "people": 2}),
+        (
+            "update",
+            str(first.id),
+            {"event": "saved", "file_name": "list_v1.csv", "people": 2, "emails_to_invite": 1},
+        ),
+        ("create", str(second.id), {"event": "uploaded", "file_name": "list_v2.csv", "people": 2}),
+        ("delete", str(second.id), {"event": "discarded", "file_name": "list_v2.csv"}),
+    ]
+    assert all(c["resource_type"] == "row_access" and c["orguser"] == admin for c in calls)
+
+
+@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
+@patch.object(svc, "_distinct_values", fake_distinct)
 def test_sheets_recheck_people_after_someone_joins(
     org, people
 ):  # pylint: disable=redefined-outer-name

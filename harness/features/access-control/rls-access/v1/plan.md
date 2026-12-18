@@ -605,7 +605,7 @@ Two separate controls decide whether Members are filtered. Both must be on.
 | Control           | Who sets it                                             | Where                                                | What it does                                                                                                                                                                                          |
 | ----------------- | ------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ROW_ACCESS` flag | The Dalgo team                                          | `ddpui/utils/feature_flags.py`                       | Off: the Row access page is hidden and nobody is filtered. This is how the 3 Dec release reaches Bhumi and ATECF only.                                                                                |
-| Row access switch | The org's Admins and Analysts (`can_manage_row_access`) | `OrgPreferences.row_access_enabled`, default `False` | Off: the page shows only the switch; template, upload, review, preview, save and discard are locked, and Members see everything. On: the page unlocks, and Members are filtered once a list is saved. |
+| Row access switch | The org's super-admins and Admins (`can_manage_row_access`) | `OrgPreferences.row_access_enabled`, default `False` | Off: the page shows only the switch; template, upload, review, preview, save and discard are locked, and Members see everything. On: the page unlocks, and Members are filtered once a list is saved. |
 
 ```python
 # ddpui/models/org_preferences.py: new field, one migration
@@ -1283,7 +1283,7 @@ def resolve_for_external(org) -> RowScope:
 
 ### 5.15 API endpoints
 
-Router: `ddpui/api/rls_api.py`, mounted at `/api/rls/`. New permission `can_manage_row_access` (super-admin, Admin, Analyst). All responses use `api_response(...)`.
+Router: `ddpui/api/rls_api.py`, mounted at `/api/rls/`. New permission `can_manage_row_access` (super-admin, Admin). All responses use `api_response(...)`.
 
 | Method | Path                                    | What it does                                                                                                                                                                                                              |
 | ------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1305,6 +1305,50 @@ Router: `ddpui/api/rls_api.py`, mounted at `/api/rls/`. New permission `can_mana
 **As built (differs from the table above):** `/draft/{upload_id}/previewed/`, `/preview/people/`, `/preview/everyone/`, `/me/` and `/columns/` were **not built** (preview is optional; the member list feeds the preview popup; everyone-at-once cut; filter dropdowns are already scoped). Built: `GET /status/` (also returns `column_changes`), `GET /members/?upload_id=`, `PUT /draft/` (synchronous upload, no task), `POST /draft/{id}/save/`, `DELETE /draft/{id}/`, `GET /template/`, `GET /preview/dashboards/{id}/?orguser_id=`, and `GET /table-status/` (needs `can_create_charts`). The switch lives at `PUT /api/orgpreferences/row-access`.
 
 People on the list who aren't in the org yet are invited as Members on Save (§5.7), through the existing `invite_user_to_org`. There is no separate invite endpoint for row access.
+
+### 5.16 Audit log for row access
+
+**The rule:** every change to who-sees-what is recorded in Dalgo's existing audit log (`AuditLog`, written with `create_audit_log()`). Like the rest of Dalgo's audit log, it is only written to the `audit_log` table; nothing in the app shows it.
+
+**Example:** on 18 Dec Asha (Admin) turns row access on, uploads `district_access.csv` and saves it; 2 of the 30 invites fail. The `audit_log` table gets:
+
+| When          | Who          | `resource_fields`                                                                           |
+| ------------- | ------------ | ------------------------------------------------------------------------------------------- |
+| 18 Dec, 16:40 | asha@ngo.org | `{"event": "invites_sent", "invited": 28, "failed": ["rahul@…", "meena@…"]}`                |
+| 18 Dec, 16:39 | asha@ngo.org | `{"event": "saved", "file_name": "district_access.csv", "people": 42, "emails_to_invite": 30}` |
+| 18 Dec, 16:35 | asha@ngo.org | `{"event": "uploaded", "file_name": "district_access.csv", "people": 42}`                   |
+| 18 Dec, 16:30 | asha@ngo.org | `{"event": "turned_on", "enabled": {"old": false, "new": true}}`                            |
+
+**Why it matters:** row access decides what data each Member sees. When someone asks "why can Rahul only see Pune?", or who wasn't invited after the popup closed, there is a record of who changed the list and when.
+
+**What is logged.** Every entry has `resource_type = "row_access"`. `resource_fields.event` names what happened. No new column: `event` and the rest go in the existing `resource_fields` JSON.
+
+| Event                      | Written in                                                                  | `action`  | `resource_id` | `resource_fields`                                                                        |
+| -------------------------- | --------------------------------------------------------------------------- | --------- | ------------- | ---------------------------------------------------------------------------------------- |
+| `uploaded`                 | `access_list_service.store_draft`, after the draft is stored (blocked uploads aren't) | `create`  | draft id      | `file_name`, `people` (distinct people on the sheet)                                     |
+| `saved`                    | `access_list_service.save_draft`, after the save commits                    | `update`  | sheet id      | `file_name`, `people`, `emails_to_invite` (count)                                        |
+| `invites_sent`             | `invite_people_on_list_task`, at the end, also when the task fails          | `execute` | sheet id      | `invited` (count), `failed` (emails), `error` (only when the whole task failed)          |
+| `discarded`                | `access_list_service.discard_draft`, after the delete                       | `delete`  | draft id      | `file_name`                                                                              |
+| `turned_on` / `turned_off` | `org_preferences_api.update_row_access`, only when the value changes        | `update`  | `""`          | `enabled: {old, new}`                                                                    |
+
+- **Save and invites are two entries.** The save is logged the moment it happens; the invites finish later in Celery. If the worker restarts mid-task, the save is still recorded. Both carry the sheet id, so they can be matched.
+- **One invite entry per save, not per email.** Invites from the People tab are already logged per email as `invitation`.
+- **Who:** the `orguser` who did it; the review and invite tasks already receive the uploader/inviter id.
+- **No sheet contents**, only the file name and counts.
+- **Generic actions + `event`** rather than six new org-wide `AuditLogAction` values; raw audit-log readers see `update`, not `saved`.
+
+**Backend changes**
+
+```python
+# ddpui/models/audit_log.py
+ROW_ACCESS = "row_access", "Row access"   # new AuditLogResourceType
+```
+
+- **Migration:** one `AlterField`, because Django tracks choices. It runs no SQL; the table doesn't change.
+- **Writes:** `create_audit_log(...)` already runs in a background thread and never raises, so logging can't break an upload or save.
+- **Helper:** `ddpui/core/rls/audit_log.py` → `log_row_access(org, orguser, event, resource_id, **fields)` maps each event to its action.
+- **No read endpoint or UI:** no other part of Dalgo reads audit logs either.
+- **Kept for:** 365 days, by the existing `purge_old_audit_logs` job (`AUDIT_LOG_RETENTION_DAYS`).
 
 ---
 
@@ -1540,6 +1584,11 @@ The two missing access checks (§5.10) exist today without row access, so they s
 - Preview headers: honoured for Analyst, ignored for Member.
 - Alerts: per-scope evaluation and delivery; external recipient with no row gets nothing.
 - `migrate_member_content --dry-run` and real run on a fixture org.
+
+**Audit log (§5.16)**
+
+- Upload, save and discard write `uploaded`, `saved` and `discarded` (`create_audit_log` mocked, it runs in a thread).
+- The invite task writes `invites_sent` with the failed emails, and an `error` entry when the whole task fails.
 
 **Webapp — Playwright `webapp/e2e/row-access.spec.ts`**
 

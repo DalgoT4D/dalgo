@@ -28,6 +28,7 @@ class AuditLogResourceType(models.TextChoices):
     REPORT = "report", "Report"
     COMMENT = "comment", "Comment"
     ALERT = "alert", "Alert"
+    ROW_ACCESS = "row_access", "Row access"
 
 
 class AuditLogAction(models.TextChoices):

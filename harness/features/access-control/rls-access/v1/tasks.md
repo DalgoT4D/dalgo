@@ -73,7 +73,14 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] (PR3) Launch-gate route tests as scoped Member (§8 table) — every scoped route has a test in `tests/core/rls/`; one-time review of all 71 Member-reachable routes found none returning warehouse rows without a scope (Superset dashboards out of scope, spec §8)
 - [ ] Route inventory test — skipped; new routes rely on review
 - [ ] (PR3) Performance check on ATECF-sized data (§9)
-- [ ] (PR3) User docs in `docs/`
+- [x] (PR4) User docs in `docs/` — `settings/row-access.md` with 3 screenshots, sidebar and Settings index entries, "Learn how it works" link on the RLS tab
+
+## M7 — Audit log (§5.16)
+
+- [x] (PR4) `ROW_ACCESS` audit resource type + migration — `0195_alter_auditlog_resource_type`, no SQL
+- [x] (PR4) Log `uploaded`, `saved`, `invites_sent`, `discarded`, `turned_on` / `turned_off` — `core/rls/audit_log.py`; upload/save/discard in `access_list_service`, invites in the task, on/off in `update_row_access`
+- [x] (PR4) Tests (§10, audit log) — `test_upload_save_and_discard_are_audit_logged`, `test_invite_task_is_audit_logged_with_failed_emails`
+- [ ] ~~`GET /api/rls/history/` and History section on the Row access page~~ — not needed: audit logs are write-only in Dalgo
 
 ---
 

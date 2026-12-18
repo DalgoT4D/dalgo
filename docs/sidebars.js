@@ -141,6 +141,7 @@ const sidebars = {
       items: [
         'settings/branding',
         'settings/access',
+        'settings/row-access',
         {
           type: 'category',
           label: 'Data',
