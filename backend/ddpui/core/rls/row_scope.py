@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from typing import Optional
 
 from django.conf import settings
+from django.db.models import Q
 
 from ddpui.auth import orguser_has_permission
+from ddpui.core.access.resource_share import _parse_inner_ids
 from ddpui.core.rls.constants import (
     DRAFT_HEADER,
     PDF_RENDER_AS_HEADER,
@@ -20,10 +22,12 @@ from ddpui.core.rls.exceptions import (
     PdfRenderUserNotFoundError,
     PreviewUserNotFoundError,
 )
+from ddpui.models.dashboard import Dashboard
 from ddpui.models.org import Org
 from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.org_user import OrgUser
 from ddpui.models.rls import OrgRls, OrgRlsSheet
+from ddpui.models.visualization import Chart
 from ddpui.utils.feature_flags import get_flag_value_for_orgs
 
 
@@ -39,6 +43,11 @@ class RowScope:
 
 
 UNRESTRICTED = RowScope(org_id=None, unrestricted=True, scope_columns=(), rows=())
+
+# same rule as the public link: no preferences row means the default, sharing allowed
+ORG_ALLOWS_PUBLIC_SHARING = Q(org__preferences__allow_public_sharing=True) | Q(
+    org__preferences__isnull=True
+)
 
 
 def row_access_on(org: Org) -> bool:
@@ -78,6 +87,44 @@ def for_request(request) -> RowScope:
     if preview_orguser is not None:
         return resolve_as_member(preview_orguser, draft_upload_id)
     return resolve_for_orguser(request.orguser)
+
+
+def for_dashboard_request(
+    request,
+    dashboard_id: Optional[int],
+    chart_id: Optional[int] = None,
+    kpi_id: Optional[int] = None,
+    filter_schema_name: Optional[str] = None,
+    filter_table_name: Optional[str] = None,
+    filter_column_name: Optional[str] = None,
+) -> RowScope:
+    """All rows for what is on a public dashboard, as anyone can see it; else for_request."""
+    public_dashboard = get_public_dashboard(request.orguser.org, dashboard_id)
+    if public_dashboard is not None:
+        if chart_id is not None and is_chart_on_dashboard(public_dashboard, chart_id):
+            return _unrestricted(public_dashboard.org_id)
+        if kpi_id is not None and is_kpi_on_dashboard(public_dashboard, kpi_id):
+            return _unrestricted(public_dashboard.org_id)
+        if filter_column_name is not None and is_filter_column_on_dashboard(
+            public_dashboard, filter_schema_name, filter_table_name, filter_column_name
+        ):
+            return _unrestricted(public_dashboard.org_id)
+    return for_request(request)
+
+
+def for_dashboard_chart_query(
+    request,
+    dashboard_id: Optional[int],
+    chart_id: Optional[int],
+    schema_name: Optional[str],
+    table_name: Optional[str],
+) -> RowScope:
+    """for_dashboard_request for a query sent by the browser, only if it is on the chart's table."""
+    if dashboard_id is None or not is_query_on_chart_table(
+        request.orguser.org, chart_id, schema_name, table_name
+    ):
+        return for_request(request)
+    return for_dashboard_request(request, dashboard_id, chart_id=chart_id)
 
 
 def preview_headers(request, orguser: OrgUser) -> tuple[Optional[OrgUser], Optional[str]]:
@@ -144,6 +191,41 @@ def for_pdf_render(request, org: Org) -> RowScope:
     if orguser is None:
         raise PdfRenderUserNotFoundError(render_as)
     return resolve_for_orguser(orguser)
+
+
+def get_public_dashboard(org: Org, dashboard_id: Optional[int]) -> Optional[Dashboard]:
+    """The dashboard, if it is public and the org allows public sharing; otherwise None."""
+    if dashboard_id is None:
+        return None
+    return Dashboard.objects.filter(
+        ORG_ALLOWS_PUBLIC_SHARING, org=org, id=dashboard_id, is_public=True
+    ).first()
+
+
+def is_chart_on_dashboard(dashboard: Dashboard, chart_id: int) -> bool:
+    return chart_id in _parse_inner_ids(dashboard.tabs)["chart_ids"]
+
+
+def is_kpi_on_dashboard(dashboard: Dashboard, kpi_id: int) -> bool:
+    return kpi_id in _parse_inner_ids(dashboard.tabs)["kpi_ids"]
+
+
+def is_filter_column_on_dashboard(
+    dashboard: Dashboard, schema_name: str, table_name: str, column_name: str
+) -> bool:
+    return dashboard.filters.filter(
+        schema_name=schema_name, table_name=table_name, column_name=column_name
+    ).exists()
+
+
+def is_query_on_chart_table(
+    org: Org, chart_id: Optional[int], schema_name: Optional[str], table_name: Optional[str]
+) -> bool:
+    if chart_id is None:
+        return False
+    return Chart.objects.filter(
+        org=org, id=chart_id, schema_name=schema_name, table_name=table_name
+    ).exists()
 
 
 def _live_sheet(org: Org) -> Optional[OrgRlsSheet]:

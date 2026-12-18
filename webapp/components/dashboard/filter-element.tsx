@@ -20,6 +20,7 @@ interface FilterElementProps {
   isPublicMode?: boolean;
   publicToken?: string;
   isReportMode?: boolean;
+  dashboardId?: number; // live dashboard only; a public dashboard lists all values
   // JSON-encoded GroupNarrowingConstraint[] -- every other dependent-group member's
   // current value, if this filter is in a group. Passed straight through to the widget.
   groupNarrowingConstraintsJson?: string;
@@ -39,6 +40,7 @@ export function FilterElement({
   isPublicMode = false,
   publicToken,
   isReportMode = false,
+  dashboardId,
   groupNarrowingConstraintsJson,
 }: FilterElementProps) {
   // Check if filter is locked (e.g., date filter in report mode)
@@ -153,6 +155,7 @@ export function FilterElement({
         isPublicMode={isPublicMode}
         publicToken={publicToken}
         isReportMode={isReportMode}
+        dashboardId={dashboardId}
         isLocked={isLocked}
         groupNarrowingConstraintsJson={groupNarrowingConstraintsJson}
       />

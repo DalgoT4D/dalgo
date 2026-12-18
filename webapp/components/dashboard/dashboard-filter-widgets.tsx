@@ -34,6 +34,7 @@ interface FilterWidgetProps {
   isPublicMode?: boolean;
   publicToken?: string;
   isReportMode?: boolean;
+  dashboardId?: number; // live dashboard only; a public dashboard lists all values
   isLocked?: boolean;
   // JSON-encoded GroupNarrowingConstraint[] -- every other dependent-group member's
   // current value, if this filter is in a group. Empty/undefined means unnarrowed.
@@ -50,6 +51,7 @@ function ValueFilterWidget({
   isPublicMode = false,
   publicToken,
   isReportMode = false,
+  dashboardId,
   groupNarrowingConstraintsJson,
 }: FilterWidgetProps) {
   const valueFilter = filter as ValueFilterConfig;
@@ -81,6 +83,7 @@ function ValueFilterWidget({
     publicToken,
     isReportMode,
     constraintsJson: groupNarrowingConstraintsJson,
+    dashboardId,
   };
 
   const apiUrl = buildFilterPreviewUrl(previewUrlParams);
@@ -374,6 +377,7 @@ function NumericalFilterWidget({
   isPublicMode = false,
   publicToken,
   isReportMode = false,
+  dashboardId,
 }: FilterWidgetProps) {
   const numericalFilter = filter as NumericalFilterConfig;
 
@@ -395,6 +399,7 @@ function NumericalFilterWidget({
     isPublicMode,
     publicToken,
     isReportMode,
+    dashboardId,
   });
 
   // Custom fetcher for numerical filter in public mode

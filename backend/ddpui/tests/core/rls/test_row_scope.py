@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 
 from ddpui.core.rls import row_scope
 from ddpui.core.rls.exceptions import DraftNotCurrentError, PreviewUserNotFoundError
+from ddpui.models.dashboard import Dashboard, DashboardFilter
 from ddpui.models.org import Org, OrgFeatureFlag
 from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.org_user import OrgUser
@@ -141,3 +142,92 @@ def test_preview_headers_work_only_for_admins(org):  # pylint: disable=redefined
     # with the switch off there is nothing to preview
     OrgPreferences.objects.filter(org=org).update(row_access_enabled=False)
     assert row_scope.for_request(_request(admin, **preview_live)).unrestricted is True
+
+
+def test_get_public_dashboard_only_returns_public_dashboards_of_the_org(
+    org,
+):  # pylint: disable=redefined-outer-name
+    other_org = Org.objects.create(name="Other Org", slug="other-org")
+    public_dashboard_in_org = Dashboard.objects.create(org=org, title="Public", is_public=True)
+    default_dashboard_in_org = Dashboard.objects.create(org=org, title="Default")
+    public_dashboard_in_other_org = Dashboard.objects.create(
+        org=other_org, title="Other", is_public=True
+    )
+
+    assert (
+        row_scope.get_public_dashboard(org, public_dashboard_in_org.id) == public_dashboard_in_org
+    )
+    assert row_scope.get_public_dashboard(org, default_dashboard_in_org.id) is None
+    assert row_scope.get_public_dashboard(org, public_dashboard_in_other_org.id) is None
+    assert row_scope.get_public_dashboard(org, None) is None
+
+    # the org turned public sharing off: the public link stops working, so it isn't public
+    OrgPreferences.objects.filter(org=org).update(allow_public_sharing=False)
+    assert row_scope.get_public_dashboard(org, public_dashboard_in_org.id) is None
+
+
+def test_only_charts_kpis_and_filter_columns_on_the_dashboard_count(
+    org,
+):  # pylint: disable=redefined-outer-name
+    dashboard = Dashboard.objects.create(
+        org=org,
+        title="Public",
+        is_public=True,
+        tabs=[
+            {
+                "components": {
+                    "chart_component": {"type": "chart", "config": {"chartId": 12}},
+                    "kpi_component": {"type": "kpi", "config": {"kpiId": 5}},
+                }
+            }
+        ],
+    )
+    DashboardFilter.objects.create(
+        dashboard=dashboard,
+        filter_type="value",
+        schema_name="prod",
+        table_name="visits",
+        column_name="district",
+    )
+
+    assert row_scope.is_chart_on_dashboard(dashboard, 12) is True
+    assert row_scope.is_chart_on_dashboard(dashboard, 13) is False
+    assert row_scope.is_kpi_on_dashboard(dashboard, 5) is True
+    assert row_scope.is_kpi_on_dashboard(dashboard, 6) is False
+    assert row_scope.is_filter_column_on_dashboard(dashboard, "prod", "visits", "district") is True
+    assert row_scope.is_filter_column_on_dashboard(dashboard, "prod", "visits", "phone") is False
+
+
+def test_member_sees_all_rows_only_for_what_is_on_a_public_dashboard(
+    org,
+):  # pylint: disable=redefined-outer-name
+    admin = _orguser(org, "admin@test.com", "admin")
+    member = _orguser(org, "member1@test.com", "member")
+    _sheet(org, OrgRlsSheet.Status.LIVE, {member: [{"district": ["Pune"]}]})
+    tabs_with_chart_12 = [
+        {"components": {"chart_component": {"type": "chart", "config": {"chartId": 12}}}}
+    ]
+    public_dashboard = Dashboard.objects.create(
+        org=org, title="Public", is_public=True, tabs=tabs_with_chart_12
+    )
+    default_dashboard = Dashboard.objects.create(org=org, title="Default", tabs=tabs_with_chart_12)
+
+    # chart 12 is on the public dashboard: all rows
+    scope = row_scope.for_dashboard_request(_request(member), public_dashboard.id, chart_id=12)
+    assert scope.unrestricted is True
+
+    # chart 13 isn't on it, so naming the public dashboard unlocks nothing
+    scope = row_scope.for_dashboard_request(_request(member), public_dashboard.id, chart_id=13)
+    assert scope.unrestricted is False
+    assert scope.rows == ({"district": ["Pune"]},)
+
+    # a default dashboard stays filtered
+    scope = row_scope.for_dashboard_request(_request(member), default_dashboard.id, chart_id=12)
+    assert scope.unrestricted is False
+
+    # an Admin previewing as the Member sees what the Member sees: all rows here
+    preview_as_member = _request(admin, **{"X-Row-Access-Preview": str(member.id)})
+    scope = row_scope.for_dashboard_request(preview_as_member, public_dashboard.id, chart_id=12)
+    assert scope.unrestricted is True
+    scope = row_scope.for_dashboard_request(preview_as_member, default_dashboard.id, chart_id=12)
+    assert scope.rows == ({"district": ["Pune"]},)

@@ -86,7 +86,8 @@ export function useChartDataPreview(
   pageSize: number = 50,
   dashboardFilters: Record<string, unknown> = {},
   snapshotId?: number | null,
-  chartId?: number | null
+  chartId?: number | null,
+  dashboardId?: number | null // live dashboard only; a public dashboard shows all rows
 ) {
   // Create a stable key that includes pagination parameters and dashboard filters
   const filterHash =
@@ -94,7 +95,9 @@ export function useChartDataPreview(
   const baseUrl = snapshotId
     ? `/api/reports/${snapshotId}/charts/${chartId}/table-data/`
     : '/api/charts/chart-data-preview/';
-  const swrKey = payload ? [baseUrl, payload, page, pageSize, filterHash, snapshotId] : null;
+  const swrKey = payload
+    ? [baseUrl, payload, page, pageSize, filterHash, snapshotId, dashboardId]
+    : null;
 
   return useSWR(
     swrKey,
@@ -115,6 +118,10 @@ export function useChartDataPreview(
       if (filters && Object.keys(dashboardFilters).length > 0) {
         queryParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
       }
+      if (dashboardId && chartId && !snapshotId) {
+        queryParams.append('dashboard_id', String(dashboardId));
+        queryParams.append('chart_id', String(chartId));
+      }
 
       // Use the centralized API client with query parameters
       return apiPost(`${url}?${queryParams}`, snapshotId ? {} : data);
@@ -127,7 +134,8 @@ export function useChartDataPreviewTotalRows(
   payload: ChartDataPayload | null,
   dashboardFilters: Record<string, unknown> = {},
   snapshotId?: number | null,
-  chartId?: number | null
+  chartId?: number | null,
+  dashboardId?: number | null // live dashboard only; a public dashboard shows all rows
 ) {
   // Create a stable key that includes dashboard filters
   const filterHash =
@@ -135,13 +143,17 @@ export function useChartDataPreviewTotalRows(
   const baseUrl = snapshotId
     ? `/api/reports/${snapshotId}/charts/${chartId}/table-data/total-rows/`
     : '/api/charts/chart-data-preview/total-rows/';
-  const swrKey = payload ? [baseUrl, payload, filterHash, snapshotId] : null;
+  const swrKey = payload ? [baseUrl, payload, filterHash, snapshotId, dashboardId] : null;
 
   return useSWR(swrKey, ([url, data, filters]: [string, ChartDataPayload, string]) => {
     // Add dashboard filters as query parameters if present
     const queryParams = new URLSearchParams();
     if (filters && Object.keys(dashboardFilters).length > 0) {
       queryParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
+    }
+    if (dashboardId && chartId && !snapshotId) {
+      queryParams.append('dashboard_id', String(dashboardId));
+      queryParams.append('chart_id', String(chartId));
     }
 
     // Use the centralized API client with query parameters
@@ -488,9 +500,12 @@ export function transformMapDataOverlayPayload(payload: MapDataOverlayRawPayload
 export function useMapDataOverlay(
   payload: MapDataOverlayRawPayload | null,
   snapshotId?: number | null,
-  chartId?: number | null
+  chartId?: number | null,
+  dashboardId?: number | null // live dashboard only; a public dashboard shows all rows
 ) {
   const transformedPayload = transformMapDataOverlayPayload(payload);
+  const dashboardQuery =
+    dashboardId && chartId && !snapshotId ? `?dashboard_id=${dashboardId}&chart_id=${chartId}` : '';
 
   // Create a simple, stable key similar to regular charts for better filter change detection
   // Use a hash-based approach like regular charts do with query parameters
@@ -507,7 +522,7 @@ export function useMapDataOverlay(
     : '/api/charts/map-data-overlay/';
 
   const swrKey = transformedPayload
-    ? `${baseUrl}?payload=${encodeURIComponent(JSON.stringify(transformedPayload))}&filters=${encodeURIComponent(filterHash)}`
+    ? `${baseUrl}?payload=${encodeURIComponent(JSON.stringify(transformedPayload))}&filters=${encodeURIComponent(filterHash)}&dashboard_id=${dashboardId ?? ''}`
     : null;
 
   return useSWR(
@@ -528,7 +543,7 @@ export function useMapDataOverlay(
         return apiPost(`${path}${qs}`, {});
       }
 
-      return apiPost(path, payload);
+      return apiPost(`${path}${dashboardQuery}`, payload);
     },
     {
       revalidateOnFocus: false,

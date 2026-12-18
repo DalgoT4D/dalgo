@@ -7,6 +7,7 @@ import pytest
 from ddpui.api import filter_api
 from ddpui.core.rls import schema_cache
 from ddpui.core.rls.row_scope import RowScope
+from ddpui.models.dashboard import Dashboard, DashboardFilter
 from ddpui.services import dashboard_service
 from ddpui.tests.api_tests.test_user_org_api import mock_request
 from ddpui.tests.core.rls.test_chart_scope import org, seed_db  # pylint: disable=unused-import
@@ -54,6 +55,34 @@ def test_filter_preview_uses_the_callers_scope(
             )
 
     execute_query = values_query if filter_type == "value" else stats_query
+    assert "district IN ('Pune')" in _sql(execute_query)
+
+
+@patch.object(schema_cache, "table_columns", return_value={"district": "str", "block": "str"})
+@patch.object(filter_api, "get_warehouse_client")
+@patch.object(dashboard_service, "execute_query", return_value=[])
+def test_filter_on_a_public_dashboard_lists_all_values_to_a_member(
+    execute_query, _client, _table_columns, org
+):  # pylint: disable=redefined-outer-name
+    member = _member_with_rules(org)
+    public_dashboard = Dashboard.objects.create(org=org, title="Visits", is_public=True)
+    DashboardFilter.objects.create(
+        dashboard=public_dashboard,
+        filter_type="value",
+        schema_name="prod",
+        table_name="silt",
+        column_name="block",
+    )
+
+    filter_api.get_filter_preview(
+        mock_request(member), "prod", "silt", "block", "value", dashboard_id=public_dashboard.id
+    )
+    assert "district IN" not in _sql(execute_query)
+
+    # naming the public dashboard doesn't unlock a column none of its filters use
+    filter_api.get_filter_preview(
+        mock_request(member), "prod", "silt", "district", "value", dashboard_id=public_dashboard.id
+    )
     assert "district IN ('Pune')" in _sql(execute_query)
 
 

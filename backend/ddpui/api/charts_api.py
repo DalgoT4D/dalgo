@@ -391,7 +391,12 @@ def list_available_layers(request, layer_type: str = "country"):
 
 @charts_router.post("/map-data-overlay/", response=dict)
 @has_permission(["can_view_charts"])
-def get_map_data_overlay(request, payload: MapDataOverlayPayload):
+def get_map_data_overlay(
+    request,
+    payload: MapDataOverlayPayload,
+    dashboard_id: Optional[int] = None,
+    chart_id: Optional[int] = None,
+):
     """Get map data overlay (separate from GeoJSON) for data visualization"""
     orguser = request.orguser
 
@@ -443,7 +448,9 @@ def get_map_data_overlay(request, payload: MapDataOverlayPayload):
             org_warehouse,
             warehouse_client,
             resolved_dashboard_filters,
-            scope=row_scope.for_request(request),
+            scope=row_scope.for_dashboard_chart_query(
+                request, dashboard_id, chart_id, schema_name, table_name
+            ),
         )
 
         logger.info(f"Map data overlay query returned {result['count']} rows")
@@ -510,6 +517,8 @@ def get_chart_data_preview(
     page: int = 0,
     limit: int = 100,
     dashboard_filters: Optional[str] = None,
+    dashboard_id: Optional[int] = None,
+    chart_id: Optional[int] = None,
 ):
     """Get paginated data preview for chart using the same query as chart data"""
     import json
@@ -577,7 +586,13 @@ def get_chart_data_preview(
         # Get table preview using the same query builder as chart data
         # This ensures preview shows exactly what will be used for the chart
         preview_data = charts_service.get_chart_data_table_preview(
-            org_warehouse, modified_payload, page, limit, scope=row_scope.for_request(request)
+            org_warehouse,
+            modified_payload,
+            page,
+            limit,
+            scope=row_scope.for_dashboard_chart_query(
+                request, dashboard_id, chart_id, payload.schema_name, payload.table_name
+            ),
         )
 
         logger.info(f"Preview data keys: {list(preview_data.keys())}")
@@ -612,7 +627,11 @@ def get_chart_data_preview(
 @charts_router.post("/chart-data-preview/total-rows/", response=int)
 @has_permission(["can_view_charts"])
 def get_chart_data_preview_total_rows(
-    request, payload: ChartDataPayload, dashboard_filters: Optional[str] = None
+    request,
+    payload: ChartDataPayload,
+    dashboard_filters: Optional[str] = None,
+    dashboard_id: Optional[int] = None,
+    chart_id: Optional[int] = None,
 ):
     """Get total rows for chart data preview"""
     import json
@@ -673,7 +692,11 @@ def get_chart_data_preview_total_rows(
 
     # Get total rows using the same query builder as chart data
     total_rows = charts_service.get_chart_data_total_rows(
-        org_warehouse, modified_payload, scope=row_scope.for_request(request)
+        org_warehouse,
+        modified_payload,
+        scope=row_scope.for_dashboard_chart_query(
+            request, dashboard_id, chart_id, payload.schema_name, payload.table_name
+        ),
     )
 
     return total_rows
@@ -923,7 +946,11 @@ def stream_chart_data_csv(
 @charts_router.post("/download-csv/")
 @has_permission(["can_view_charts"])
 def download_chart_data_csv(
-    request, payload: ChartDataPayload, dashboard_filters: Optional[str] = None
+    request,
+    payload: ChartDataPayload,
+    dashboard_filters: Optional[str] = None,
+    dashboard_id: Optional[int] = None,
+    chart_id: Optional[int] = None,
 ):
     """Stream and download chart data as CSV with all filters/aggregations applied (authenticated)"""
     orguser: OrgUser = request.orguser
@@ -973,7 +1000,9 @@ def download_chart_data_csv(
     )
 
     # scope resolved now, while the request is still available
-    scope = row_scope.for_request(request)
+    scope = row_scope.for_dashboard_chart_query(
+        request, dashboard_id, chart_id, payload.schema_name, payload.table_name
+    )
     response = StreamingHttpResponse(
         stream_chart_data_csv(org_warehouse, payload, page_size=5000, scope=scope),
         content_type="application/octet-stream",
@@ -1019,7 +1048,12 @@ def get_chart(request, chart_id: int):
 @has_access(
     ResourceType.CHART, AccessLevel.VIEW, get_resource_id=lambda kwargs: kwargs.get("chart_id")
 )
-def get_chart_data_by_id(request, chart_id: int, dashboard_filters: Optional[str] = None):
+def get_chart_data_by_id(
+    request,
+    chart_id: int,
+    dashboard_filters: Optional[str] = None,
+    dashboard_id: Optional[int] = None,
+):
     """Get chart data using saved chart configuration with optional dashboard filters"""
     import json
 
@@ -1072,7 +1106,10 @@ def get_chart_data_by_id(request, chart_id: int, dashboard_filters: Optional[str
     # Use the common function to generate data and config
     try:
         result = generate_chart_data_and_config(
-            payload, org_warehouse, chart_id=chart.id, scope=row_scope.for_request(request)
+            payload,
+            org_warehouse,
+            chart_id=chart.id,
+            scope=row_scope.for_dashboard_request(request, dashboard_id, chart_id=chart.id),
         )
         return ChartDataResponse(data=result["data"], echarts_config=result["echarts_config"])
     except ValueError as e:
