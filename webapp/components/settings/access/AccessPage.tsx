@@ -9,7 +9,9 @@ import { usePeople, useUserGroups } from '@/hooks/api/useAccess';
 import { PeopleTab } from './PeopleTab';
 import { GroupsTab } from './GroupsTab';
 import { RolesTab } from './RolesTab';
+import { RowAccessTab } from './row-access/RowAccessTab';
 import { CreateGroupDialog } from './CreateGroupDialog';
+import { FeatureFlagKeys, useFeatureFlags } from '@/hooks/api/useFeatureFlags';
 import { UserPlus, Plus } from 'lucide-react';
 import { trackFeatureView } from '@/lib/analytics';
 import { FEATURES } from '@/constants/analytics';
@@ -28,6 +30,10 @@ export default function AccessPage() {
 
   const canCreateInvitation = hasPermission(PERMISSIONS.CAN_CREATE_INVITATION);
   const canCreateGroup = hasPermission(PERMISSIONS.CAN_CREATE_USER_GROUP);
+  const { isFeatureFlagEnabled } = useFeatureFlags();
+  const showRowAccess =
+    isFeatureFlagEnabled(FeatureFlagKeys.ROW_ACCESS) &&
+    hasPermission(PERMISSIONS.CAN_MANAGE_ROW_ACCESS);
 
   return (
     <div className="h-full flex flex-col min-h-0">
@@ -84,6 +90,15 @@ export default function AccessPage() {
               <TabsTrigger value="roles" className={TAB_TRIGGER_CLASS} data-testid="tab-roles">
                 Roles
               </TabsTrigger>
+              {showRowAccess && (
+                <TabsTrigger
+                  value="row-access"
+                  className={TAB_TRIGGER_CLASS}
+                  data-testid="tab-row-access"
+                >
+                  RLS
+                </TabsTrigger>
+              )}
             </TabsList>
           </div>
         </div>
@@ -98,6 +113,11 @@ export default function AccessPage() {
           <TabsContent value="roles" className="mt-0">
             <RolesTab />
           </TabsContent>
+          {showRowAccess && (
+            <TabsContent value="row-access" className="mt-0">
+              <RowAccessTab />
+            </TabsContent>
+          )}
         </div>
       </Tabs>
 

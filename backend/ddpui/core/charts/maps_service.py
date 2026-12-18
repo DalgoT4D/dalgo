@@ -6,6 +6,7 @@ from ddpui.models.org import OrgWarehouse
 from ddpui.models.georegion import GeoRegion
 from ddpui.models.geojson import GeoJSON
 from ddpui.core.charts import charts_service
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.schemas.chart_schemas import ChartDataPayload, ChartMetric
 from ddpui.utils.custom_logger import CustomLogger
 
@@ -84,7 +85,11 @@ def get_child_regions(parent_region_id: int) -> List[Dict]:
 
 
 def build_map_query(
-    payload: ChartDataPayload, drill_down_filters: List[Dict] = None, org_warehouse=None
+    payload: ChartDataPayload,
+    drill_down_filters: List[Dict] = None,
+    org_warehouse=None,
+    *,
+    scope: RowScope,
 ):
     """Build query for map data with optional drill-down filters"""
     # Maps always use aggregated data grouped by geographic column
@@ -99,7 +104,7 @@ def build_map_query(
     )
 
     # Build base query using the same service as regular charts (includes filtering, pagination, sorting)
-    query = charts_service.build_chart_query(map_payload, org_warehouse)
+    query = charts_service.build_chart_query(map_payload, org_warehouse, scope=scope)
 
     # Add drill-down WHERE filters if provided
     if drill_down_filters:
@@ -125,6 +130,8 @@ def build_drill_down_query_for_layer(
     layer_config: Dict,
     parent_selections: List[Dict] = None,
     org_warehouse=None,
+    *,
+    scope: RowScope,
 ):
     """Build query for a specific layer in drill-down hierarchy"""
 
@@ -151,7 +158,7 @@ def build_drill_down_query_for_layer(
         extra_config=payload.extra_config,  # Pass through filters, pagination, sorting, and other config
     )
 
-    return build_map_query(layer_payload, drill_down_filters, org_warehouse)
+    return build_map_query(layer_payload, drill_down_filters, org_warehouse, scope=scope)
 
 
 def transform_data_for_map(

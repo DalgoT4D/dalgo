@@ -44,6 +44,7 @@ from ddpui.models.resource_share import (
     ResourceShare,
     ResourceType,
 )
+from ddpui.models.role_based_access import RoleSlug
 from ddpui.schemas.access.resource_share_schema import (
     AccessRequestSchema,
     AddGrantsPayload,
@@ -471,6 +472,10 @@ def _access_request_to_schema(req: AccessRequest) -> AccessRequestSchema:
 def create_access_request(request, rtype: str, resource_id: str, payload: RequestAccessPayload):
     """Submit a request for access to a resource the caller cannot currently see."""
     orguser, resource = _fetch_resource_or_404(request, rtype, resource_id)
+
+    is_member = orguser.new_role is not None and orguser.new_role.slug == RoleSlug.MEMBER
+    if is_member and payload.requested_level == AccessLevel.EDIT:
+        raise HttpError(400, "Members are view-only. You can request View access.")
 
     # Allow strict upgrade requests (e.g. view → edit). Reject same-level and
     # downgrade requests: those aren't a request for *more* access.

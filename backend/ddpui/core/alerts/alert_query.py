@@ -1,6 +1,6 @@
 """Alert SQL building + execution.
 
-The evaluator and dry-run both call `compute(alert, org_warehouse)` (or the
+The evaluator and dry-run both call `compute(alert, org_warehouse, scope)` (or the
 dry-run-friendly `compute_from_config(...)`) to:
 
 1. Build SQL appropriate to the alert type
@@ -29,6 +29,7 @@ from ddpui.core.alerts.exceptions import AlertValidationError
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
 from ddpui.core.kpi.kpi_service import KPIService
 from ddpui.core.metric.metric_service import MetricService
+from ddpui.core.rls.row_scope import UNRESTRICTED, RowScope
 from ddpui.models.alert import Alert, AlertType
 from ddpui.models.metric import KPI, Metric
 from ddpui.models.org import OrgWarehouse
@@ -45,7 +46,7 @@ def _sql_string(compiled) -> str:
 
 
 def _execute_standalone(
-    standalone_config: StandaloneConfig, org_warehouse: OrgWarehouse
+    standalone_config: StandaloneConfig, org_warehouse: OrgWarehouse, scope: RowScope
 ) -> Tuple[Optional[float], str]:
     """Standalone alerts compute an aggregate over an arbitrary dataset.
 
@@ -58,7 +59,7 @@ def _execute_standalone(
 
     warehouse = WarehouseFactory.get_warehouse_client(org_warehouse)
     qb = AggQueryBuilder()
-    qb.fetch_from(standalone_config.table_name, standalone_config.schema_name)
+    qb.fetch_from(standalone_config.table_name, standalone_config.schema_name, scope)
     if standalone_config.column_expression:
         qb.add_column(literal_column(standalone_config.column_expression).label("value"))
     else:
@@ -95,25 +96,27 @@ def _execute_standalone(
 
 
 def compute(
-    alert: Alert, org_warehouse: OrgWarehouse
+    alert: Alert, org_warehouse: OrgWarehouse, scope: RowScope
 ) -> Tuple[Optional[float], str, Optional[str]]:
-    """Compute (value, sql_string, rag_status_or_None) for a saved alert."""
+    """Compute (value, sql_string, rag_status_or_None) for a saved alert, over the scope's rows."""
     if alert.alert_type == AlertType.METRIC_THRESHOLD:
         if not alert.metric_id or not alert.metric:
             raise AlertValidationError("metric is required for metric_threshold alerts")
-        value, sql_str = MetricService.compute_metric_value_with_sql(alert.metric, org_warehouse)
+        value, sql_str = MetricService.compute_metric_value_with_sql(
+            alert.metric, org_warehouse, scope=scope
+        )
         return value, sql_str, None
 
     if alert.alert_type == AlertType.KPI_RAG:
         if not alert.kpi_id or not alert.kpi:
             raise AlertValidationError("kpi is required for kpi_rag alerts")
-        return KPIService.compute_latest_value(alert.kpi, org_warehouse)
+        return KPIService.compute_latest_value(alert.kpi, org_warehouse, scope=scope)
 
     if alert.alert_type == AlertType.STANDALONE:
         if not alert.standalone_config:
             raise AlertValidationError("standalone_config is required for standalone alerts")
         cfg = StandaloneConfig(**alert.standalone_config)
-        value, sql_str = _execute_standalone(cfg, org_warehouse)
+        value, sql_str = _execute_standalone(cfg, org_warehouse, scope)
         return value, sql_str, None
 
     raise AlertValidationError(f"unknown alert_type {alert.alert_type!r}")
@@ -128,14 +131,16 @@ def compute_from_config(
     standalone_config: Optional[dict] = None,
 ) -> Tuple[Optional[float], str, Optional[str]]:
     """Same as `compute` but takes raw inputs — used by the dry-run endpoint
-    before an Alert row exists."""
+    before an Alert row exists. Runs over all rows: only Admins and Analysts create alerts."""
     if alert_type == AlertType.METRIC_THRESHOLD:
         if not metric_id:
             raise AlertValidationError("metric_id is required for metric_threshold alerts")
         metric = Metric.objects.filter(id=metric_id).first()
         if not metric:
             raise AlertValidationError(f"metric {metric_id} not found")
-        value, sql_str = MetricService.compute_metric_value_with_sql(metric, org_warehouse)
+        value, sql_str = MetricService.compute_metric_value_with_sql(
+            metric, org_warehouse, scope=UNRESTRICTED
+        )
         return value, sql_str, None
 
     if alert_type == AlertType.KPI_RAG:
@@ -144,13 +149,13 @@ def compute_from_config(
         kpi = KPI.objects.select_related("metric").filter(id=kpi_id).first()
         if not kpi:
             raise AlertValidationError(f"kpi {kpi_id} not found")
-        return KPIService.compute_latest_value(kpi, org_warehouse)
+        return KPIService.compute_latest_value(kpi, org_warehouse, scope=UNRESTRICTED)
 
     if alert_type == AlertType.STANDALONE:
         if not standalone_config:
             raise AlertValidationError("standalone_config is required")
         cfg = StandaloneConfig(**standalone_config)
-        value, sql_str = _execute_standalone(cfg, org_warehouse)
+        value, sql_str = _execute_standalone(cfg, org_warehouse, UNRESTRICTED)
         return value, sql_str, None
 
     raise AlertValidationError(f"unknown alert_type {alert_type!r}")

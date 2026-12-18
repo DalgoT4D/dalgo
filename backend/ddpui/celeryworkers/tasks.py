@@ -73,6 +73,7 @@ from ddpui.utils.constants import (
     SYSTEM_USER_EMAIL,
 )
 from ddpui.core.orgdbt_manager import DbtProjectManager, DbtCommandError
+from ddpui.core.rls import schema_cache
 from ddpui.core.git_manager import GitManager, GitManagerError
 from ddpui.ddpdbt.dbthelpers import write_dbt_profiles_yml
 from ddpui.ddpdbt.schema import DbtProjectParams
@@ -307,6 +308,12 @@ def run_dbt_commands(self, org_id: int, orgdbt_id: int, task_id: str, dbt_run_pa
     finally:
         for task_lock in task_locks:
             task_lock.delete()
+        # this dbt run skips Prefect, so no webhook clears the row access column cache
+        if org is not None:
+            try:
+                schema_cache.forget_org(org.id)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception("could not clear row access column cache for org %s", org.id)
 
 
 def detect_schema_changes_for_org(org: Org, delay=0):

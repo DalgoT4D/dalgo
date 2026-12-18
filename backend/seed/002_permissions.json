@@ -750,5 +750,13 @@
             "name": "Can Edit Schema Change Settings",
             "slug": "can_edit_schema_change_settings"
         }
+    },
+    {
+        "model": "ddpui.Permission",
+        "pk": 95,
+        "fields": {
+            "name": "Can Manage Row Access",
+            "slug": "can_manage_row_access"
+        }
     }
 ]

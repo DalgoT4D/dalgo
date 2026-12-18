@@ -6,6 +6,7 @@ from ddpui.core.charts.charts_service import (
     metric_sql_alias,
     metric_display_name,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 
 
 class TestExpressionMetricAlias:
@@ -51,7 +52,7 @@ class TestBuildPivotQuery:
             ],
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         stmt = qb.build()
         compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
         sql_upper = compiled.upper()
@@ -74,7 +75,7 @@ class TestBuildPivotQuery:
             metrics=[ChartMetric(column="id", aggregation="count", alias="Count")],
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         compiled = str(qb.build().compile(compile_kwargs={"literal_binds": True}))
         assert "date_trunc" not in compiled.lower()
 
@@ -91,7 +92,7 @@ class TestBuildPivotQuery:
         return ChartDataPayload(**base)
 
     def _has_rollup(self, payload):
-        qb = build_chart_query(payload, self._make_org_warehouse())
+        qb = build_chart_query(payload, self._make_org_warehouse(), scope=UNRESTRICTED)
         return "ROLLUP" in str(qb.build().compile(compile_kwargs={"literal_binds": True})).upper()
 
     def test_row_rollup_off_when_no_totals(self):
@@ -121,7 +122,7 @@ class TestBuildPivotQuery:
             ],
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         stmt = qb.build()
         compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
 
@@ -143,7 +144,7 @@ class TestBuildPivotQuery:
             ],
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         stmt = qb.build()
         compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
         sql_upper = compiled.upper()
@@ -167,7 +168,7 @@ class TestBuildPivotQuery:
             ],
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         stmt = qb.build()
         compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
         sql_upper = compiled.upper()
@@ -196,7 +197,9 @@ class TestBuildPivotQuery:
                 ChartMetric(column="amount", aggregation="sum", alias="Total Spend"),
             ],
         )
-        qb = build_chart_query(payload, self._make_org_warehouse(wtype="bigquery"))
+        qb = build_chart_query(
+            payload, self._make_org_warehouse(wtype="bigquery"), scope=UNRESTRICTED
+        )
         compiled = str(
             qb.build().compile(dialect=BigQueryDialect(), compile_kwargs={"literal_binds": True})
         )
@@ -226,7 +229,7 @@ class TestBuildPivotQuery:
             ],
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         compiled = str(qb.build().compile(compile_kwargs={"literal_binds": True}))
         assert "SUM(amount)" in compiled
         assert "Avg Spend" in compiled  # alias present in SELECT
@@ -245,7 +248,7 @@ class TestBuildPivotQuery:
             ],
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         compiled = str(qb.build().compile(compile_kwargs={"literal_binds": True}))
         assert "AVG(amount)" in compiled
         assert "Avg" in compiled
@@ -265,7 +268,7 @@ class TestBuildPivotQuery:
             },
         )
         ow = self._make_org_warehouse()
-        qb = build_chart_query(payload, ow)
+        qb = build_chart_query(payload, ow, scope=UNRESTRICTED)
         stmt = qb.build()
         compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
 

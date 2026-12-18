@@ -59,7 +59,7 @@ def _patch_query(monkeypatch, value, rag_status=None, sql="SELECT 1"):
     monkeypatch.setattr(
         alert_tasks.alert_query,
         "compute",
-        lambda alert, ow: (value, sql, rag_status),
+        lambda alert, ow, scope: (value, sql, rag_status),
     )
 
 
@@ -72,7 +72,7 @@ def _stub_delivery(monkeypatch):
     monkeypatch.setattr(
         alert_tasks.delivery_helpers,
         "deliver_all",
-        lambda alert, subject, body: [
+        lambda alert, subject, body, **_kwargs: [
             {
                 "channel": "email",
                 "target": r.get("email", f"orguser:{r.get('orguser_id')}"),
@@ -163,7 +163,7 @@ def test_evaluate_alert_records_warehouse_error_without_crashing(
     """If the warehouse query raises, the log row records the error and fired=False."""
     _stub_warehouse(orguser)
 
-    def boom(alert, ow):
+    def boom(alert, ow, scope):
         raise RuntimeError("warehouse down")
 
     monkeypatch.setattr(alert_tasks.alert_query, "compute", boom)

@@ -9,9 +9,11 @@ interface NoAccessProps {
   /** When provided, shows a "Request Access" button. */
   rtype?: string;
   resourceId?: number;
+  /** False for Members, so the request dialog only offers View. */
+  canRequestEdit?: boolean;
 }
 
-export function NoAccess({ rtype, resourceId }: NoAccessProps = {}) {
+export function NoAccess({ rtype, resourceId, canRequestEdit = true }: NoAccessProps = {}) {
   const [requestOpen, setRequestOpen] = useState(false);
   const [sent, setSent] = useState(false);
 
@@ -43,6 +45,7 @@ export function NoAccess({ rtype, resourceId }: NoAccessProps = {}) {
           rtype={rtype!}
           resourceId={resourceId!}
           defaultLevel="view"
+          canRequestEdit={canRequestEdit}
           isOpen={requestOpen}
           onClose={() => setRequestOpen(false)}
           onSubmitted={() => setSent(true)}

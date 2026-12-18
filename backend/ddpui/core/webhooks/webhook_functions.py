@@ -33,6 +33,7 @@ from ddpui.utils.constants import (
     TASK_AIRBYTESYNC,
 )
 from ddpui.utils.helpers import find_all_values_for_key
+from ddpui.core.rls import schema_cache
 from ddpui.core.notifications.delivery import (
     notify_org_managers,
     notify_platform_admins,
@@ -349,6 +350,12 @@ def do_handle_prefect_webhook(flow_run_id: str, state: str):
             org = get_org_from_flow_run(flow_run)
             if org:
                 sentry_sdk.set_tag("org_slug", org.slug)
+                # the run may have renamed, added or dropped columns; a cache error
+                # must not stop the failed-run email below
+                try:
+                    schema_cache.forget_org(org.id)
+                except Exception:  # pylint: disable=broad-exception-caught
+                    logger.exception("could not clear row access column cache for org %s", org.id)
                 if (
                     state
                     in [

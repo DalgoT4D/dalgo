@@ -12,13 +12,14 @@ from django.db.models import F, OuterRef, Q, Subquery
 
 from ddpui.core.alerts import alert_query
 from ddpui.core.alerts import condition as condition_helpers
-from ddpui.core.alerts import rendering, scheduling
+from ddpui.core.alerts import recipient_scope, rendering, scheduling
 from ddpui.core.alerts.exceptions import (
     AlertNotFoundError,
     AlertPermissionError,
     AlertValidationError,
 )
 from ddpui.core.access.ownership import is_creator_or_admin
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.models.alert import Alert, AlertLog, AlertType
 from ddpui.models.metric import KPI, Metric
 from ddpui.models.org import Org, OrgWarehouse
@@ -156,6 +157,8 @@ class AlertService:
         search: Optional[str] = None,
         is_active: Optional[bool] = None,
         frequency: Optional[str] = None,  # daily/weekly/monthly
+        *,
+        scope: RowScope,
     ) -> Tuple[List[Alert], int]:
         query = Q(org=org)
         if search:
@@ -165,8 +168,10 @@ class AlertService:
 
         # Default sort: most-recently-fired first, NULLS LAST (never-fired alerts
         # sink to the bottom). Tie-break by latest update.
-        latest_fire = AlertLog.objects.filter(alert=OuterRef("pk"), fired=True).order_by(
-            "-evaluated_at"
+        latest_fire = (
+            AlertLog.objects.filter(alert=OuterRef("pk"), fired=True)
+            .filter(recipient_scope.logs_seen_by(scope))
+            .order_by("-evaluated_at")
         )
         queryset = (
             Alert.objects.filter(query)
@@ -200,18 +205,26 @@ class AlertService:
         org: Org,
         page: int = 1,
         page_size: int = 20,
+        *,
+        scope: RowScope,
     ) -> Tuple[List[AlertLog], int]:
+        """The alert's runs over the viewer's rows only."""
         alert = AlertService.get_alert(alert_id, org)
-        queryset = AlertLog.objects.filter(alert=alert).order_by("-evaluated_at")
+        queryset = (
+            AlertLog.objects.filter(alert=alert)
+            .filter(recipient_scope.logs_seen_by(scope))
+            .order_by("-evaluated_at")
+        )
         total = queryset.count()
         offset = (page - 1) * page_size
         return list(queryset[offset : offset + page_size]), total
 
     @staticmethod
-    def compute_fire_streak(alert: Alert, window: int = 10) -> int:
-        """Count consecutive recent fires from the most recent log row backward."""
+    def compute_fire_streak(alert: Alert, window: int = 10, *, scope: RowScope) -> int:
+        """Count consecutive recent fires from the most recent log row backward, over the viewer's rows."""
         logs = list(
             AlertLog.objects.filter(alert=alert)
+            .filter(recipient_scope.logs_seen_by(scope))
             .order_by("-evaluated_at")
             .values_list("fired", flat=True)[:window]
         )

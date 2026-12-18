@@ -31,6 +31,7 @@ from ddpui.models.visualization import Chart
 from ddpui.models.report import ReportSnapshot
 from ddpui.auth import ACCOUNT_MANAGER_ROLE, ANALYST_ROLE
 from ddpui.core.reports.report_service import ReportService
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.services.dashboard_service import DashboardService, FilterData
 from ddpui.schemas.report_schema import SnapshotUpdate
 from ddpui.core.reports.exceptions import (
@@ -1702,14 +1703,16 @@ class TestGetReportKpiData:
     def test_kpi_not_found_in_snapshot(self, mock_kpi_service, sample_snapshot, org):
         """Requesting a KPI ID not in the snapshot raises SnapshotValidationError"""
         with pytest.raises(SnapshotValidationError, match="not found"):
-            ReportService.get_report_kpi_data(sample_snapshot.id, 99999, org)
+            ReportService.get_report_kpi_data(sample_snapshot.id, 99999, org, scope=UNRESTRICTED)
 
     @patch("ddpui.core.reports.report_service.KPIService")
     def test_non_kpi_entry_raises(self, mock_kpi_service, sample_snapshot, org, sample_chart):
         """Requesting a chart ID via get_report_kpi_data raises SnapshotValidationError"""
         # sample_snapshot has chart with id=sample_chart.id frozen in it
         with pytest.raises(SnapshotValidationError, match="not a KPI"):
-            ReportService.get_report_kpi_data(sample_snapshot.id, sample_chart.id, org)
+            ReportService.get_report_kpi_data(
+                sample_snapshot.id, sample_chart.id, org, scope=UNRESTRICTED
+            )
 
     @patch("ddpui.core.kpi.kpi_service.KPIService.compute_kpi_data")
     def test_returns_kpi_data_from_frozen_config(
@@ -1767,7 +1770,9 @@ class TestGetReportKpiData:
             "echarts_config": {},
         }
 
-        result = ReportService.get_report_kpi_data(snapshot.id, sample_kpi.id, org)
+        result = ReportService.get_report_kpi_data(
+            snapshot.id, sample_kpi.id, org, scope=UNRESTRICTED
+        )
 
         assert result == {"data": {"current_value": 9500}, "echarts_config": {}}
         mock_compute.assert_called_once()
@@ -1840,7 +1845,7 @@ class TestGetReportKpiData:
         sample_kpi.save(update_fields=["extra_config"])
 
         mock_compute.return_value = {"data": {}, "echarts_config": {}}
-        ReportService.get_report_kpi_data(snapshot.id, sample_kpi.id, org)
+        ReportService.get_report_kpi_data(snapshot.id, sample_kpi.id, org, scope=UNRESTRICTED)
 
         kpi_response = mock_compute.call_args[0][0]
         # KPIResponse built from the FROZEN config — original 'indian' format
@@ -1886,7 +1891,7 @@ class TestGetReportKpiData:
 
         # get_report_kpi_data should still work from frozen config
         mock_compute.return_value = {"data": {}, "echarts_config": {}}
-        result = ReportService.get_report_kpi_data(snapshot.id, kpi_id, org)
+        result = ReportService.get_report_kpi_data(snapshot.id, kpi_id, org, scope=UNRESTRICTED)
         assert result is not None
 
         snapshot.delete()
@@ -2065,6 +2070,7 @@ class TestReportMapAndTableCrossSourceFilters:
                 map_chart_id,
                 org,
                 dashboard_filters={str(filter_id): "2025-01-15"},
+                scope=UNRESTRICTED,
             )
 
         assert result == {"data": [], "count": 0}
@@ -2118,6 +2124,7 @@ class TestReportMapAndTableCrossSourceFilters:
                 page=0,
                 limit=100,
                 dashboard_filters={str(filter_id): "2025-01-15"},
+                scope=UNRESTRICTED,
             )
 
         assert result["data"] == []
@@ -2161,6 +2168,7 @@ class TestReportMapAndTableCrossSourceFilters:
                 table_chart_id,
                 org,
                 dashboard_filters={str(filter_id): "2025-01-15"},
+                scope=UNRESTRICTED,
             )
 
         assert result == 7
@@ -2199,7 +2207,9 @@ class TestReportMapAndTablePeriodEnforcement:
             "ddpui.core.reports.report_service.charts_service.execute_map_data_overlay"
         ) as mock_execute:
             mock_execute.return_value = {"data": [], "count": 0}
-            ReportService.get_report_map_data(xsrc_snapshot.id, xsrc_map_chart.id, org)
+            ReportService.get_report_map_data(
+                xsrc_snapshot.id, xsrc_map_chart.id, org, scope=UNRESTRICTED
+            )
 
         sent_map_payload = mock_execute.call_args[0][0]
         period_filters = self._period_filters(sent_map_payload.extra_config)
@@ -2230,7 +2240,7 @@ class TestReportMapAndTablePeriodEnforcement:
                 "limit": 100,
             }
             ReportService.get_report_table_data(
-                xsrc_snapshot.id, xsrc_table_chart.id, org, page=0, limit=100
+                xsrc_snapshot.id, xsrc_table_chart.id, org, page=0, limit=100, scope=UNRESTRICTED
             )
 
         sent_payload = mock_preview.call_args[0][1]
@@ -2254,7 +2264,9 @@ class TestReportMapAndTablePeriodEnforcement:
             "ddpui.core.reports.report_service.charts_service.get_chart_data_total_rows"
         ) as mock_total:
             mock_total.return_value = 3
-            ReportService.get_report_table_total_rows(xsrc_snapshot.id, xsrc_table_chart.id, org)
+            ReportService.get_report_table_total_rows(
+                xsrc_snapshot.id, xsrc_table_chart.id, org, scope=UNRESTRICTED
+            )
 
         sent_payload = mock_total.call_args[0][1]
         period_filters = self._period_filters(sent_payload.extra_config)

@@ -19,6 +19,8 @@ from ddpui.core.charts.charts_service import (
 )
 from ddpui.services.dashboard_service import get_value_filter_options_with_fallback
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls import row_scope
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.core import warehousefunctions as _wh_funcs
 from ddpui.schemas.chart_schemas.config import FilterOperator
 from ddpui.utils.custom_logger import CustomLogger
@@ -126,7 +128,7 @@ def list_schemas(request):
         if org_warehouse.wtype == "postgres":
             # Query information_schema using query builder
             query_builder.add_column(column("schema_name"))
-            query_builder.fetch_from("schemata", "information_schema")
+            query_builder.fetch_from("schemata", "information_schema", UNRESTRICTED)
             query_builder.where_clause(
                 ~column("schema_name").in_(["information_schema", "pg_catalog", "pg_toast"])
             )
@@ -135,7 +137,9 @@ def list_schemas(request):
         elif org_warehouse.wtype == "bigquery":
             # For BigQuery, use INFORMATION_SCHEMA
             query_builder.add_column(column("schema_name"))
-            query_builder.fetch_from("SCHEMATA", f"{org_warehouse.bq_location}.INFORMATION_SCHEMA")
+            query_builder.fetch_from(
+                "SCHEMATA", f"{org_warehouse.bq_location}.INFORMATION_SCHEMA", UNRESTRICTED
+            )
             query_builder.order_cols_by([("schema_name", "asc")])
         else:
             raise HttpError(400, f"Unsupported warehouse type: {org_warehouse.wtype}")
@@ -172,7 +176,7 @@ def list_tables(request, schema_name: str):
 
         if org_warehouse.wtype == "postgres":
             query_builder.add_column(column("table_name"))
-            query_builder.fetch_from("tables", "information_schema")
+            query_builder.fetch_from("tables", "information_schema", UNRESTRICTED)
             query_builder.where_clause(column("table_schema") == schema_name)
             query_builder.where_clause(column("table_type") == "BASE TABLE")
             query_builder.order_cols_by([("table_name", "asc")])
@@ -180,7 +184,9 @@ def list_tables(request, schema_name: str):
         elif org_warehouse.wtype == "bigquery":
             query_builder.add_column(column("table_name"))
             query_builder.fetch_from(
-                "TABLES", f"{org_warehouse.bq_location}.{schema_name}.INFORMATION_SCHEMA"
+                "TABLES",
+                f"{org_warehouse.bq_location}.{schema_name}.INFORMATION_SCHEMA",
+                UNRESTRICTED,
             )
             query_builder.where_clause(column("table_type") == "BASE TABLE")
             query_builder.order_cols_by([("table_name", "asc")])
@@ -271,6 +277,7 @@ def get_filter_preview(
     """Get preview data for a filter (values, numerical stats, or date range)"""
     orguser = request.orguser
     parsed_constraints = parse_narrowing_constraints(constraints)
+    scope = row_scope.for_request(request)
 
     # Get org warehouse
     org_warehouse = OrgWarehouse.objects.filter(org=orguser.org).first()
@@ -289,6 +296,7 @@ def get_filter_preview(
                 limit,
                 constraints=parsed_constraints,
                 search=search,
+                scope=scope,
             )
 
             options = [
@@ -314,7 +322,7 @@ def get_filter_preview(
                 column_name, "count_distinct", alias="distinct_count"
             )
 
-            query_builder.fetch_from(table_name, schema_name)
+            query_builder.fetch_from(table_name, schema_name, scope)
             query_builder.where_clause(column(column_name).isnot(None))
 
             # Execute query using charts_service function
@@ -364,7 +372,7 @@ def get_filter_preview(
                 )
 
             query_builder.add_aggregate_column(None, "count", alias="total_records")
-            query_builder.fetch_from(table_name, schema_name)
+            query_builder.fetch_from(table_name, schema_name, scope)
             query_builder.where_clause(column(column_name).isnot(None))
 
             # Execute query using charts_service function

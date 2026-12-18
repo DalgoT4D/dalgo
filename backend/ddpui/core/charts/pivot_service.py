@@ -7,6 +7,7 @@ Supports multiple column dimensions via column_dimensions (list).
 from ddpui.schemas.chart_schemas import ChartDataPayload
 from ddpui.models.org import OrgWarehouse
 from ddpui.core.charts.pivot_transform import rotate_to_pivot
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.core.charts.charts_service import (
     build_chart_query,
     get_warehouse_client,
@@ -21,6 +22,8 @@ logger = CustomLogger("ddpui.charts.pivot_service")
 def get_pivot_table_data(
     org_warehouse: OrgWarehouse,
     payload: ChartDataPayload,
+    *,
+    scope: RowScope,
 ) -> dict:
     """
     Full pivot table pipeline:
@@ -36,7 +39,7 @@ def get_pivot_table_data(
     metric_display_names = [metric_display_name(m) for m in payload.metrics or []]
 
     # Build & execute ROLLUP query over all rows (rotate_to_pivot handles empty results)
-    query_builder = build_chart_query(payload, org_warehouse)
+    query_builder = build_chart_query(payload, org_warehouse, scope=scope)
     sql_stmt = query_builder.build()
     compiled_stmt = sql_stmt.compile(
         bind=warehouse_client.engine, compile_kwargs={"literal_binds": True}

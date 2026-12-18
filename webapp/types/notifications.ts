@@ -43,6 +43,7 @@ export interface OrgPreferences {
   default_analyst_level: 'view' | 'edit' | 'no_access';
   default_member_level: 'view' | 'edit' | 'no_access';
   allow_public_sharing: boolean;
+  row_access_enabled: boolean;
 }
 
 // API response wrappers

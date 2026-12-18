@@ -101,6 +101,7 @@ export const PERMISSIONS = {
   CAN_EDIT_USER_GROUP: 'can_edit_user_group',
   CAN_DELETE_USER_GROUP: 'can_delete_user_group',
   CAN_MANAGE_ACCESS_DEFAULTS: 'can_manage_access_defaults',
+  CAN_MANAGE_ROW_ACCESS: 'can_manage_row_access',
 
   // Org-level settings
   CAN_VIEW_USAGE_DASHBOARD: 'can_view_usage_dashboard',
