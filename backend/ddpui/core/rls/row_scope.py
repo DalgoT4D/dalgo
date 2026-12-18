@@ -1,11 +1,25 @@
 """Who sees which rows."""
 
+import hmac
 from dataclasses import dataclass
 from typing import Optional
 
+from django.conf import settings
+
 from ddpui.auth import orguser_has_permission
-from ddpui.core.rls.constants import DRAFT_HEADER, PREVIEW_HEADER, UNRESTRICTED_ROLES
-from ddpui.core.rls.exceptions import DraftNotCurrentError, PreviewUserNotFoundError
+from ddpui.core.rls.constants import (
+    DRAFT_HEADER,
+    PDF_RENDER_AS_HEADER,
+    PDF_RENDER_EXTERNAL,
+    PREVIEW_HEADER,
+    RENDER_SECRET_HEADER,
+    UNRESTRICTED_ROLES,
+)
+from ddpui.core.rls.exceptions import (
+    DraftNotCurrentError,
+    PdfRenderUserNotFoundError,
+    PreviewUserNotFoundError,
+)
 from ddpui.models.org import Org
 from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.org_user import OrgUser
@@ -98,6 +112,38 @@ def resolve_as_member(orguser: OrgUser, draft_upload_id: Optional[int] = None) -
         if sheet is None:
             return _unrestricted(org.id)
     return _scope_from_sheet(sheet, orguser)
+
+
+def has_valid_render_secret(request) -> bool:
+    """True only for our own server-side PDF render, which carries RENDER_SECRET."""
+    sent = request.headers.get(RENDER_SECRET_HEADER)
+    expected = getattr(settings, "RENDER_SECRET", None)
+    return bool(sent and expected and hmac.compare_digest(sent, expected))
+
+
+def pdf_render_as(org: Org, orguser: Optional[OrgUser]) -> Optional[str]:
+    """Who a PDF render is for: None for full access, else an orguser id or "external"."""
+    if orguser is None:
+        return None if resolve_for_external(org).unrestricted else PDF_RENDER_EXTERNAL
+    return None if resolve_for_orguser(orguser).unrestricted else str(orguser.id)
+
+
+def for_pdf_render(request, org: Org) -> RowScope:
+    """Scope for a public report request: the person a PDF render is for, else all rows."""
+    render_as = request.headers.get(PDF_RENDER_AS_HEADER)
+    # a public link, or a full-access render; the header is trusted only with our secret
+    if not render_as or not has_valid_render_secret(request):
+        return UNRESTRICTED
+    if render_as == PDF_RENDER_EXTERNAL:
+        return resolve_for_external(org)
+    orguser = None
+    if render_as.isdigit():
+        orguser = (
+            OrgUser.objects.filter(id=render_as, org=org).select_related("org", "new_role").first()
+        )
+    if orguser is None:
+        raise PdfRenderUserNotFoundError(render_as)
+    return resolve_for_orguser(orguser)
 
 
 def _live_sheet(org: Org) -> Optional[OrgRlsSheet]:

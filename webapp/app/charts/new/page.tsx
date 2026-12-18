@@ -18,6 +18,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { DatasetSelector } from '@/components/charts/DatasetSelector';
+import { RowAccessTableNote } from '@/components/charts/RowAccessTableNote';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
 import { PERMISSIONS, useRbac } from '@/lib/rbac';
@@ -212,6 +213,7 @@ function NewChartPageContent() {
               onDatasetChange={handleDatasetChange}
               autoFocus={true}
             />
+            <RowAccessTableNote schemaName={selectedSchema} tableName={selectedTable} />
           </div>
         </div>
 

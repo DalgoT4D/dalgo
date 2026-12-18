@@ -234,24 +234,53 @@ export function AccessListReview({ upload }: AccessListReviewProps) {
       />
 
       {attention.length > 0 && (
-        <div className="bg-white border rounded-lg p-6" data-testid="access-list-attention">
-          <h2 className="text-lg font-semibold">Needs attention</h2>
-          <p className="text-sm text-muted-foreground mt-1 mb-4">
-            Review how these rules affect member access before accepting. To fix any of these, edit
-            your sheet and upload again.
-          </p>
-          <ul className="border rounded-lg">
-            {attention.map(({ group, isWarning }) => (
-              <AttentionRow
-                key={group.kind}
-                group={group}
-                isWarning={isWarning}
-                isDraft={upload.saved_at === null}
-              />
-            ))}
-          </ul>
-        </div>
+        <AttentionSection attention={attention} isDraft={upload.saved_at === null} />
       )}
     </>
+  );
+}
+
+function AttentionSection({
+  attention,
+  isDraft,
+}: {
+  attention: { group: ReviewItem; isWarning: boolean }[];
+  isDraft: boolean;
+}) {
+  // an unsaved upload is open for review; a saved list starts collapsed to a one-line summary
+  const [expanded, setExpanded] = useState(isDraft);
+  const first = describe(attention[0].group, isDraft).title;
+  const more = attention.length - 1;
+
+  return (
+    <div className="bg-white border rounded-lg p-6" data-testid="access-list-attention">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">Needs attention</h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            {isDraft
+              ? 'Review how these rules affect member access before accepting. To fix any of these, edit your sheet and upload again.'
+              : `${first}${more > 0 ? ` · ${more} more to review` : ''}`}
+          </p>
+        </div>
+        {!isDraft && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="shrink-0 text-sm font-medium text-primary hover:underline"
+            data-testid="access-list-attention-toggle"
+          >
+            {expanded ? 'View less' : 'View more'}
+          </button>
+        )}
+      </div>
+      {expanded && (
+        <ul className="border rounded-lg mt-4">
+          {attention.map(({ group, isWarning }) => (
+            <AttentionRow key={group.kind} group={group} isWarning={isWarning} isDraft={isDraft} />
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

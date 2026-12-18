@@ -20,6 +20,7 @@ import { toastError, toastSuccess } from '@/lib/toast';
 import { ANALYTICS_EVENTS } from '@/constants/analytics';
 import type { BlockingError, RlsRunningTask, RlsSheet, RlsTaskProgress } from '@/types/row-access';
 import { AccessListReview, plural } from './AccessListReview';
+import { ColumnChangeWarning } from './ColumnChangeWarning';
 import { MemberList } from './MemberList';
 
 type DraftStep = 'review' | 'members';
@@ -385,6 +386,10 @@ export function RowAccessTab() {
               data-testid="row-access-file-input"
               onChange={(e) => handleFile(e.target.files?.[0])}
             />
+
+            {sheets?.column_changes?.length > 0 && (
+              <ColumnChangeWarning changes={sheets.column_changes} />
+            )}
 
             {shown && (
               <FileRow

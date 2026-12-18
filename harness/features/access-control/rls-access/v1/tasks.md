@@ -54,22 +54,24 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 - [x] Row access tab: switch, status with file name, upload, review flow, summary popups, draft bar, discard confirm (§7.1)
 - [x] Preview mode: eye icon in the member list, dashboard picker, preview page with banner, headers (§7.2)
-- [ ] (PR3) Dashboard filters for Members: clear a saved default outside the Member's values (§7.3) — dropdowns already show only their values
-- [ ] (PR3) Empty state "No data for your access", chart-builder note, Member UI hiding (§7.4)
-- [ ] (PR3) Column-change warning on the Row access page (§7.1, §5.13) — confirm it's in v1
+- [x] Dashboard filters for Members (§7.3) — dropdowns already show only their values. Not needed: clearing saved defaults (the filter dialog can no longer set defaults)
+- [x] (PR3) Chart-builder note "Members will see this table in full" (§7.4) — `GET /api/rls/table-status/`, `RowAccessTableNote` on new chart, chart data source and map data source
+- [ ] Empty state "No data for your access" (§7.4) — skipped for v1 (not in spec v3); revisit after pilot feedback
+- [x] (PR3) Column-change warning on the Row access page (§7.1, §5.13) — computed on each page load from the saved list's tables; a table that lost a scope column is filtered on the ones left, or shown in full. No email
 - [ ] (PR3) Playwright E2E `row-access.spec.ts` (§10)
 
 ## M5 — Reports, alerts, public links (§5.11, §5.12, §5.14)
 
-- [ ] (PR3) PDF export, download and email: Redis scope token for Members, `needs_pdf_scope`, `from_pdf_token`, scope on public report routes (§5.11) — renders all rows until then
+- [x] (PR3) PDF export, download and email (§5.11) — no Redis token: the render sends `X-Row-Access-Pdf-As` (orguser id or `external`), trusted only with `X-Render-Secret`; the 6 public report routes use `row_scope.for_pdf_render`. Email makes one PDF per recipient group (full access shared, each Member their own, outside emails shared with no rows)
+- [ ] PDF print layout skips KPI items (`print-layout.tsx` has no `kpi` case) — existing bug, not row access; left for later
 - [x] Report data routes use `for_request`; frozen KPI periods/RAG status no longer sent (§5.11)
 - [x] Alerts per recipient scope: `group_recipients_by_scope`, `resolve_for_external`, `compute(..., scope)`, `notify_alert_recipients(recipients=)` (§5.12) — scope saved in the AlertLog snapshot instead of a `scope_label` column; history shows each viewer only runs over their rows; Slack posts all rows
-- [ ] (PR3) Public-link warning: `uses_filtered_tables` in sharing modal data (§5.14)
+- [x] Public-link warning (§5.14) — not needed: the existing share-modal security notice already warns that anyone with the link sees the data
 
 ## M6 — Launch gate (§8)
 
-- [ ] (PR3) Launch-gate route tests as scoped Member (§8 table)
-- [ ] (PR3) Route inventory test
+- [x] (PR3) Launch-gate route tests as scoped Member (§8 table) — every scoped route has a test in `tests/core/rls/`; one-time review of all 71 Member-reachable routes found none returning warehouse rows without a scope (Superset dashboards out of scope, spec §8)
+- [ ] Route inventory test — skipped; new routes rely on review
 - [ ] (PR3) Performance check on ATECF-sized data (§9)
 - [ ] (PR3) User docs in `docs/`
 

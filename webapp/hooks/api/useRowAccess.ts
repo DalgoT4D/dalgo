@@ -6,6 +6,7 @@ import type {
   RlsSheets,
   RlsTaskProgress,
   SaveResponse,
+  TableAccessStatus,
   UploadResponse,
 } from '@/types/row-access';
 
@@ -73,4 +74,18 @@ export function useMemberList(uploadId: number | null) {
     { revalidateOnFocus: false }
   );
   return { members: data?.data, isLoading, isError: !!error };
+}
+
+// whether row access filters a table, for the chart-builder note
+export function useTableAccessStatus(schemaName?: string, tableName?: string) {
+  const params = new URLSearchParams({
+    schema_name: schemaName ?? '',
+    table_name: tableName ?? '',
+  });
+  const { data } = useSWR<{ data: TableAccessStatus }>(
+    schemaName && tableName ? `/api/rls/table-status/?${params.toString()}` : null,
+    apiGet,
+    { revalidateOnFocus: false }
+  );
+  return data?.data;
 }

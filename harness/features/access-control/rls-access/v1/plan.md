@@ -904,11 +904,12 @@ Spec §6: pick a person and see any dashboard exactly as they would, including e
 - **Which list preview uses:** the draft upload if there is one (what the person **will** see after Save), otherwise the live upload (what they see **now**). So preview works before and after Save (spec §6: "after that, preview is available anytime").
 - `GET /api/rls/preview/dashboards/{id}/?orguser_id=` answers "can this person open this dashboard?" using `access_control` for that `OrgUser`. If they can't, the page shows "Rahul can't open this dashboard" instead of charts.
 - A banner shows which list is used: "Previewing as rahul@mh.gov.in · Unsaved upload · Exit preview", or "· Saved list ·".
-- Starting a preview of a draft calls `POST /api/rls/draft/{upload_id}/previewed/`, which sets `previewed = True` on the draft upload (`update_fields=["previewed"]`). Opening the "everyone at once" table counts too, so an org with no dashboards yet can still complete its first setup.
+- **As built:** each person in the member list has an eye icon (disabled for people who haven't joined). It opens a "Preview as a member" popup listing the dashboards they can open; each opens in a new tab at `/dashboards/{id}/preview?previewAs=…&draft=…`, a separate page that renders the dashboard in embed mode under the banner. `lib/api.ts` adds the preview headers to every request from that tab.
+- **Changed:** there is no `previewed` flag. A first list can be saved without a preview; preview is optional and available any time. The `previewed` column and `POST /draft/{upload_id}/previewed/` were removed.
 
 **Example:** Before the first save, consulting picks Sunita in preview. On "Silt progress" every chart shows dam D-104 only; the District filter is locked to Beed; a national-totals chart shows national totals.
 
-**Everyone at once** (cut first if late): `GET /api/rls/preview/everyone/` returns one row per person on the list (the draft upload, or the live one when there is no draft), built from the grouped counts saved in that upload's `review_result` (§5.4) — no extra warehouse queries.
+**Everyone at once** — **cut** (spec §10 cut order). The member list and the summary popups on the Row access page cover the same need. The original design, kept for reference: `GET /api/rls/preview/everyone/` returns one row per person on the list (the draft upload, or the live one when there is no draft), built from the grouped counts saved in that upload's `review_result` (§5.4) — no extra warehouse queries.
 
 | email              | district   | taluka     | dam_id | silt_daily rows | dams rows | Status                    |
 | ------------------ | ---------- | ---------- | ------ | --------------- | --------- | ------------------------- |
@@ -923,7 +924,7 @@ Status values (spec §6): has access, no row, value not found, plus "not joined 
 
 `POST /api/rls/draft/{upload_id}/save/`, in one transaction:
 
-1. Refuse if this is the first setup (no live upload yet) and the draft hasn't been previewed. Later saves don't need a preview (spec §6). (No blocking-error check needed: a file with one never becomes a draft.)
+1. ~~Refuse if this is the first setup and the draft hasn't been previewed.~~ **Removed:** no preview is required before saving (§5.6). (No blocking-error check needed: a file with one never becomes a draft.)
 2. Delete the previous live upload (its rows go with it). Deleting first keeps the one-live-upload constraint true at every step.
 3. Switch the draft to live and set `saved_by`, `saved_at`, in **one** statement that only matches if `upload_id` is still the org's draft (§5.1 rule 3).
 4. If that changed 0 rows, the draft was already saved or discarded: raise `DraftNotCurrentError` → 409. The transaction rolls back, so the previous live upload deleted in step 2 is **restored**.
@@ -1029,9 +1030,38 @@ Tests: Member without access → 404; Member with access → 200; Admin → 200.
 Spec §7: a Member opening a report on filtered tables sees only their rows.
 
 - **Data routes** (`/reports/{id}/charts/{chart_id}/data/`, `/kpis/{kpi_id}/data/`, `/map-data/`, `/table-data/`, `/table-data/total-rows/`): `ReportSnapshot` freezes config but queries data live ([report.py:8](../../../../../backend/ddpui/models/report.py)). Each route creates the scope with `row_scope.for_request(request)` and passes it to `report_service`, like the chart routes.
+- **As built:** the report view no longer sends frozen KPI `periods`/`rag_status` (computed over all rows at creation); viewers get KPI values from the scoped KPI data route.
 - **PDF export** (`POST /reports/{id}/export/pdf/`) renders `/share/report/{public_share_token}?print=true` in headless Chromium. That page calls **public** routes, so without a fix a Member's PDF would contain every row. The fix is below.
 
-#### How a Member's PDF gets their scope
+#### As built: a "render as" header, no token
+
+No Redis and no new token. The render already sends `X-Render-Secret` (only our server knows it); it now also sends **who the PDF is for**:
+
+```
+Rahul ─► POST /api/reports/57/export/pdf/          render_as = row_scope.pdf_render_as(org, Rahul) → "45"
+          └─ generate_pdf(57, share_token, render_as="45")     (render_as is required; None = all rows)
+              └─ headless Chromium, every request:  X-Render-Secret + X-Row-Access-Pdf-As: 45
+                  └─ GET /api/v1/public/reports/<token>/charts/12/data/
+                      └─ scope = row_scope.for_pdf_render(request, snapshot.org) → Rahul's scope
+```
+
+| Request to a public report route | Scope |
+| --- | --- |
+| No `X-Row-Access-Pdf-As` (public link, or an Admin/Analyst render) | all rows (as before) |
+| Header but no valid `X-Render-Secret` | header ignored |
+| Secret + an orguser id in the report's org | that person's scope |
+| Secret + `external` | `resolve_for_external`: nothing from filtered tables |
+| Secret + an id not in the org | `PdfRenderUserNotFoundError` → 404, never all rows |
+
+**Why the header is safe:** anyone holding `RENDER_SECRET` can already read any private report with all rows, so trusting "render as" alongside it adds nothing. No new `.env` value is needed.
+
+**Email PDFs** (`send_report_email_task`), which the original design didn't cover: recipients are grouped by the PDF they get, and each group gets one render. Full-access recipients (Admins, Analysts, or everyone when row access is off) share one PDF; each Member gets their own; outside emails share one with nothing from filtered tables.
+
+The 6 public **report** routes use `for_pdf_render`; public **dashboard** routes stay unrestricted (decision 1). Known gap, not row access: the print layout (`print-layout.tsx`) has no `kpi` case, so PDFs skip KPI cards.
+
+#### Original design: Redis scope token (not built)
+
+Kept for reference; superseded by the header above.
 
 ```
 Rahul ─► POST /api/reports/57/export/pdf/      export_report_pdf: Rahul known (login)
@@ -1173,7 +1203,7 @@ for scope, people in group_recipients_by_scope(alert).items():
         tokens = rendering.tokens_for_alert(alert, current_value=value, rag_status=rag_status)
         body = rendering.render(alert.message_template, tokens)
         deliveries = notify_alert_recipients(alert, subject=subject, body=body, recipients=people)  # this group only
-    AlertLog.objects.create(..., value=value, scope_label=label_for(people), deliveries=deliveries)
+    AlertLog.objects.create(..., value=value, deliveries=deliveries)   # as built: scope in alert_snapshot, no scope_label
 # Slack, if enabled: one evaluation with UNRESTRICTED → deliver_slack (Q2)
 
 
@@ -1216,7 +1246,16 @@ def resolve_for_external(org) -> RowScope:
 
 - People with identical rows share one evaluation (fewer warehouse queries).
 - An external email gets nothing from a filtered table — it fails closed. Rows are read only by `orguser`, so an external recipient never matches a row, even one still holding their email.
-- `AlertLog` stays one row per evaluation. A new nullable `scope_label` column ("unrestricted", or the recipient emails) tells them apart. `alert_snapshot.recipients` records who that evaluation was for.
+- `AlertLog` stays one row per evaluation. ~~A new nullable `scope_label` column~~ **As built: no new column, no migration.** `alert_snapshot.recipients` records who that evaluation was for, and `alert_snapshot.scope` records the rows it ran over (`{"unrestricted": …, "rows": […]}`).
+
+**As built — what else differs from the sketch above:**
+
+- Groups are a list of `(RowScope, recipients)`, not a dict: `RowScope.rows` holds dicts, which can't be dictionary keys. Equal scopes still share one query.
+- With row access off (or no saved list), everyone is one all-rows group with the original recipients: today's behaviour, one query, one log.
+- Slack goes with the all-rows group; if no recipient has all rows, one extra all-rows evaluation is added for Slack only.
+- Someone in the recipients who left the org gets `resolve_for_external`, like an outside email.
+- **History is per viewer.** `recipient_scope.logs_seen_by(scope)` filters the history modal, "last fired", the fire streak and the list's sort. Admins and Analysts see all-rows logs (including logs from before this change, which have no `scope`); a Member sees only logs whose saved scope equals their current rows. Known limits: if all recipients are Members (no Slack), there is no all-rows log, so Admins see no new runs; and a Member whose rows change after a new upload no longer sees older runs.
+- `notify_alert_recipients` and `deliver_all` take an optional `recipients=` list (`with_slack=` on `deliver_all`), so each group's email goes only to that group.
 - KPI-RAG alerts go through `kpi_service`, which uses `AggQueryBuilder`, so they're covered the same way.
 - `AlertService.dry_run()` (the "Test" button) runs as the alert's author: unrestricted, since only Admins and Analysts can create alerts once Members are view-only.
 
@@ -1227,15 +1266,20 @@ def resolve_for_external(org) -> RowScope:
 | New table with a scope column                                              | Filtered on the next query (live column lookup). It appears in the Row access page's list of filtered tables.                                                                                                                        | The page lists filtered tables live from the schema cache: every table with at least one scope column                                        |
 | New chart on a table with no scope column, on a dashboard Members can open | The builder (Admin/Analyst) sees a short, non-blocking note: "Members will see this table in full."                                                                                                                                  | `GET /api/rls/table-status/?schema=&table=` → `{filtered, scope_columns}`; shown in the chart builder and when adding a chart to a dashboard |
 | New value in the data (a new dam)                                          | Visible only to people with `*` in that column                                                                                                                                                                                       | Falls out of §5.3                                                                                                                            |
-| Scope column renamed or dropped                                            | **Ignored** (team decision). The table is filtered on its remaining scope columns; if none are left, it is shown in full. Whoever renames or drops the column in dbt re-uploads the sheet with the new column name at the same time. | `build_condition` uses only the scope columns the table has now (§5.3). The Row access page shows a standing warning about this (§7.1)       |
+| Scope column renamed or dropped                                            | **Ignored** (team decision). The table is filtered on its remaining scope columns; if none are left, it is shown in full. Whoever renames or drops the column in dbt re-uploads the sheet with the new column name at the same time. | `build_condition` uses only the scope columns the table has now (§5.3). **As built:** a per-table warning on the Row access page (see below) |
 
-**Empty-state message.** When a Member's chart returns no rows **because of** row access, the chart shows "No data for your access, contact your admin" rather than a generic empty chart. The data response carries `row_access: "no_rows"` when the condition was `false()`. Where the condition was a real filter that simply matched nothing, the normal empty state shows.
+**Column-change warning (as built).** `GET /api/rls/status/` returns `column_changes`, computed on every page load (not stored): for each table in the saved list's `review_result["tables"]`, the scope columns it had at save that it no longer has now (from the schema cache, which pipeline runs clear). The page shows, per table: "`district` is missing from `silt_daily`. Members now see all rows of this table." (or "…are now filtered only by taluka"), and to rename it back or upload a sheet with the new name. It disappears on its own once fixed. No email to Admins (spec journey 6 mentions one; not built).
+
+**Chart-builder note (as built).** `GET /api/rls/table-status/?schema_name=&table_name=` (needs `can_create_charts`) → `{row_access_on, filtered, scope_columns}`. When row access is on, a list is saved and the table has none of its scope columns, the new-chart page and the chart and map data-source pickers show: "Members will see this table in full. It has no column your access list uses, so row access doesn't filter it." `DatasetSelector` itself is unchanged.
+
+**Empty-state message — skipped for v1** (not in spec v3; revisit after pilot feedback). The original design: when a Member's chart returns no rows **because of** row access, the chart shows "No data for your access, contact your admin"; the data response carries `row_access: "no_rows"` when the condition was `false()`.
 
 ### 5.14 Public links (decision 1)
 
 **The rule:** Warn, then public viewers see all rows. Only Admins and Analysts can make public links.
 **Example:** Priya turns on the public link for "Silt progress". The sharing modal shows: "This dashboard uses filtered tables (silt_daily, dams). Anyone with the link will see **all** rows, not just their own." She confirms; the link works unfiltered.
 **Code:** `GET /api/access/{rtype}/{id}` (sharing modal data) adds `uses_filtered_tables: [...]`. The frontend shows the warning before the toggle takes effect. Public routes need no other change: they already pass `UNRESTRICTED`.
+**As built: not built.** The share modal's existing security notice ("Anyone with this link can access your … data without authentication") was judged enough. Public dashboard routes stay unrestricted; public report routes are unrestricted except during a Member's PDF render (§5.11).
 
 ### 5.15 API endpoints
 
@@ -1257,6 +1301,8 @@ Router: `ddpui/api/rls_api.py`, mounted at `/api/rls/`. New permission `can_mana
 | GET    | `/preview/everyone/`                    | "Everyone at once" table                                                                                                                                                                                                  |
 | GET    | `/table-status/`                        | Filtered or not, for the chart-builder note                                                                                                                                                                               |
 | GET    | `/me/`                                  | For the current Member: `{filtered: bool, scope: {column: values}}` — used to lock dashboard filters                                                                                                                      |
+
+**As built (differs from the table above):** `/draft/{upload_id}/previewed/`, `/preview/people/`, `/preview/everyone/`, `/me/` and `/columns/` were **not built** (preview is optional; the member list feeds the preview popup; everyone-at-once cut; filter dropdowns are already scoped). Built: `GET /status/` (also returns `column_changes`), `GET /members/?upload_id=`, `PUT /draft/` (synchronous upload, no task), `POST /draft/{id}/save/`, `DELETE /draft/{id}/`, `GET /template/`, `GET /preview/dashboards/{id}/?orguser_id=`, and `GET /table-status/` (needs `can_create_charts`). The switch lives at `PUT /api/orgpreferences/row-access`.
 
 People on the list who aren't in the org yet are invited as Members on Save (§5.7), through the existing `invite_user_to_org`. There is no separate invite endpoint for row access.
 
@@ -1311,7 +1357,11 @@ This covers the creator rule, user grants, group grants and the floor in one pla
 
 ### 6.5 Migration of existing content
 
-Management command `uv run python manage.py migrate_member_content [--dry-run] [--org <slug>]`, run once on release day. It's a command, not a Django migration, so it doesn't run in tests or on every environment by accident, and it can be dry-run first.
+**As built: not needed.** A read-only check on production (8 Dec) found no dashboard, chart, KPI, report or alert owned by a Member in any org, so there is nothing to move. The command below was written but is not in any PR. Re-run the same check right after PR1 (Members view-only) deploys: until then Members could still create content. If it still finds none, the command is dropped; if it finds some, an Admin reassigns it or the command comes back.
+
+The check, in `python manage.py shell` on the backend container: count `Dashboard`, `Chart`, `KPI`, `ReportSnapshot` and `Alert` rows with `created_by__new_role__slug="member"`, grouped by org.
+
+Original design: management command `uv run python manage.py migrate_member_content [--dry-run] [--org <slug>]`, run once on release day. It's a command, not a Django migration, so it doesn't run in tests or on every environment by accident, and it can be dry-run first.
 
 For each org:
 
@@ -1398,6 +1448,8 @@ While the org has a draft, the Upload button is replaced by "Unsaved upload atec
   - with several → a dropdown of just those values.
 - The dropdown values already come back filtered from `/filters/preview/` (§3). The lock is UX only; the server enforces the rule either way.
 
+**As built: no lock, no `/me/`.** Dropdowns already list only the Member's values, which covers the need. Clearing a saved default outside a Member's values was also dropped: the filter dialog can no longer set defaults, and a production check (8 Dec) found no saved defaults.
+
 ### 7.4 Other UI
 
 | Where                                             | Change                                                                                                               |
@@ -1407,6 +1459,8 @@ While the org has a draft, the Upload button is replaced by "Unsaved upload atec
 | Sharing modal                                     | Members: read-only, copy public link only. Admins/Analysts: filtered-tables warning before going public              |
 | Nav, list pages, dashboard/chart/KPI/report pages | Hide create/edit/delete for Members (driven by the removed permissions via `lib/rbac.tsx`)                           |
 | Roles tab                                         | Member floor shown as "View (fixed)"                                                                                 |
+
+**As built:** the chart-builder note is on the new-chart page and the chart and map data-source pickers (not when adding a chart to a dashboard). The empty state was skipped for v1 (§5.13). The filtered-tables warning before going public was not built (§5.14).
 
 ---
 
