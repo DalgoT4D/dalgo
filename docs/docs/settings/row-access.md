@@ -57,7 +57,7 @@ A person can have more than one row. They then see the rows allowed by each of t
 Column names don't need to match your data's capital letters: `district` matches a column called `District`. Values are matched the same way, so `pune` is saved as `Pune` if that's how your data spells it.
 
 :::note
-Once a sheet has been saved, **DOWNLOAD TEMPLATE** gives you the saved sheet, plus a blank row for any Member who isn't on it yet. Edit it and upload it again to make changes.
+Once a sheet has been saved, **DOWNLOAD TEMPLATE** gives you the saved sheet, plus a row for each Member who isn't on it yet, with their email filled in and their access cells empty. Fill those in and upload it again to make changes.
 :::
 
 ## Uploading and reviewing
@@ -148,7 +148,7 @@ If a column is renamed or removed in a transformation after you save the sheet, 
 | Alert emails | Each recipient's alert is worked out on their own rows. People outside Dalgo get nothing from filtered tables. |
 
 :::warning
-**Public links and Slack alerts show every row.** Anyone with a public dashboard or report link sees all the data, and Slack alerts are worked out on all rows. Turn off **Allow public sharing** in [Settings > Access > Roles](./access.md#allow-public-sharing) if Members must not see each other's data through a public link.
+**Public links show every row.** Anyone with a public dashboard or report link sees all the data. Turn off **Allow public sharing** in [Settings > Access > Roles](./access.md#allow-public-sharing) if Members must not see each other's data through a public link.
 :::
 
 ## Turning it off
