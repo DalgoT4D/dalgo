@@ -308,6 +308,8 @@ export interface FilterPreviewUrlParams {
   search?: string;
   /** Live dashboard only; a public dashboard lists all values. */
   dashboardId?: number;
+  /** In-app report only; a public report lists all values. */
+  reportSnapshotId?: number;
 }
 
 /** Authenticated, public-dashboard or public-report preview URL. Null = no column bound. */
@@ -322,6 +324,7 @@ export function buildFilterPreviewUrl({
   constraintsJson,
   search,
   dashboardId,
+  reportSnapshotId,
 }: FilterPreviewUrlParams): string | null {
   if (!schemaName || !tableName || !columnName) return null;
 
@@ -347,6 +350,7 @@ export function buildFilterPreviewUrl({
   const trimmedSearch = search?.trim();
   if (trimmedSearch) params.set('search', trimmedSearch);
   if (dashboardId && !isPublicMode) params.set('dashboard_id', String(dashboardId));
+  if (reportSnapshotId && !isPublicMode) params.set('snapshot_id', String(reportSnapshotId));
 
   return `${basePath}?${params.toString()}`;
 }

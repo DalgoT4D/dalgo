@@ -858,6 +858,7 @@ export function DashboardNativeView({
               isPublicMode={isPublicMode}
               publicToken={publicToken}
               dashboardId={liveDashboardId}
+              reportSnapshotId={!isPublicMode && isReportMode ? snapshotId : undefined}
             />
           </div>
         );
@@ -1363,6 +1364,7 @@ export function DashboardNativeView({
           appliedFiltersCount={appliedFiltersCount}
           className="px-4 pb-2"
           isReportMode={isReportMode}
+          snapshotId={isReportMode ? snapshotId : undefined}
         />
       )}
       {/* Main Content Area */}
@@ -1382,6 +1384,7 @@ export function DashboardNativeView({
             publicToken={publicToken}
             initiallyCollapsed={showMinimalHeader || isPublicMode || isReportMode}
             isReportMode={isReportMode}
+            snapshotId={isReportMode ? snapshotId : undefined}
           />
         )}
 

@@ -26,6 +26,7 @@ from ddpui.models.dashboard import Dashboard
 from ddpui.models.org import Org
 from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.org_user import OrgUser
+from ddpui.models.report import ReportSnapshot
 from ddpui.models.rls import OrgRls, OrgRlsSheet
 from ddpui.models.visualization import Chart
 from ddpui.utils.feature_flags import get_flag_value_for_orgs
@@ -127,6 +128,35 @@ def for_dashboard_chart_query(
     return for_dashboard_request(request, dashboard_id, chart_id=chart_id)
 
 
+def for_report_request(
+    request,
+    snapshot_id: Optional[int],
+    filter_schema_name: Optional[str] = None,
+    filter_table_name: Optional[str] = None,
+    filter_column_name: Optional[str] = None,
+) -> RowScope:
+    """All rows for a public report, as anyone with its link sees it; else for_request.
+
+    Report data is built from the snapshot's frozen configs, so every chart and KPI on it
+    is unlocked. A filter's values are unlocked only for the report's own filter columns.
+    """
+    public_report = get_public_report(request.orguser.org, snapshot_id)
+    if public_report is None:
+        return for_request(request)
+    if filter_column_name is not None and not is_filter_column_on_report(
+        public_report, filter_schema_name, filter_table_name, filter_column_name
+    ):
+        return for_request(request)
+    return _unrestricted(public_report.org_id)
+
+
+def report_pdf_render_as(snapshot: ReportSnapshot, orguser: OrgUser) -> Optional[str]:
+    """pdf_render_as for exporting a report: a public report renders with all rows."""
+    if get_public_report(snapshot.org, snapshot.id) is not None:
+        return None
+    return pdf_render_as(snapshot.org, orguser)
+
+
 def preview_headers(request, orguser: OrgUser) -> tuple[Optional[OrgUser], Optional[str]]:
     """The previewed person and draft, honoured only for row access managers with it on."""
     preview_id = request.headers.get(PREVIEW_HEADER)
@@ -200,6 +230,26 @@ def get_public_dashboard(org: Org, dashboard_id: Optional[int]) -> Optional[Dash
     return Dashboard.objects.filter(
         ORG_ALLOWS_PUBLIC_SHARING, org=org, id=dashboard_id, is_public=True
     ).first()
+
+
+def get_public_report(org: Org, snapshot_id: Optional[int]) -> Optional[ReportSnapshot]:
+    """The report, if it is public and the org allows public sharing; otherwise None."""
+    if snapshot_id is None:
+        return None
+    return ReportSnapshot.objects.filter(
+        ORG_ALLOWS_PUBLIC_SHARING, org=org, id=snapshot_id, is_public=True
+    ).first()
+
+
+def is_filter_column_on_report(
+    snapshot: ReportSnapshot, schema_name: str, table_name: str, column_name: str
+) -> bool:
+    return any(
+        f.get("schema_name") == schema_name
+        and f.get("table_name") == table_name
+        and f.get("column_name") == column_name
+        for f in (snapshot.frozen_dashboard or {}).get("filters") or []
+    )
 
 
 def is_chart_on_dashboard(dashboard: Dashboard, chart_id: int) -> bool:
