@@ -236,6 +236,7 @@ def get_kpi_data(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     dashboard_filters: Optional[str] = None,
+    dashboard_id: Optional[int] = None,
 ):
     """Get KPI chart data + echarts config.
 
@@ -263,7 +264,7 @@ def get_kpi_data(
             date_from=date_from,
             date_to=date_to,
             dashboard_filters=parsed_dashboard_filters,
-            scope=row_scope.for_request(request),
+            scope=row_scope.for_dashboard_request(request, dashboard_id, kpi_id=kpi_id),
         )
     except KPINotFoundError:
         raise HttpError(404, "KPI not found") from None

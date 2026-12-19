@@ -71,6 +71,8 @@ export function useKPIData(
     publicToken?: string;
     isPublicMode?: boolean;
     isReportMode?: boolean;
+    // the dashboard the KPI is shown on; a public dashboard shows all rows
+    dashboardId?: number;
   }
 ) {
   let url: string | null = null;
@@ -104,6 +106,7 @@ export function useKPIData(
       if (options?.dashboardFilters && Object.keys(options.dashboardFilters).length > 0) {
         params.append('dashboard_filters', JSON.stringify(options.dashboardFilters));
       }
+      if (options?.dashboardId) params.append('dashboard_id', String(options.dashboardId));
       const qs = params.toString();
       url = `/api/kpis/${id}/data/${qs ? `?${qs}` : ''}`;
     }

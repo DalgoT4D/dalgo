@@ -273,11 +273,21 @@ def get_filter_preview(
         str
     ] = None,  # JSON list of {column, operator, value}; narrows this filter
     search: Optional[str] = None,  # value filters only
+    dashboard_id: Optional[int] = None,
+    snapshot_id: Optional[int] = None,  # a report's filter; a public report lists all values
 ):
     """Get preview data for a filter (values, numerical stats, or date range)"""
     orguser = request.orguser
     parsed_constraints = parse_narrowing_constraints(constraints)
-    scope = row_scope.for_request(request)
+    filter_column = {
+        "filter_schema_name": schema_name,
+        "filter_table_name": table_name,
+        "filter_column_name": column_name,
+    }
+    if snapshot_id is not None:
+        scope = row_scope.for_report_request(request, snapshot_id, **filter_column)
+    else:
+        scope = row_scope.for_dashboard_request(request, dashboard_id, **filter_column)
 
     # Get org warehouse
     org_warehouse = OrgWarehouse.objects.filter(org=orguser.org).first()

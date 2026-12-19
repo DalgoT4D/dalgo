@@ -140,6 +140,7 @@ interface ChartElementViewProps {
   className?: string;
   isPublicMode?: boolean;
   publicToken?: string; // Required when isPublicMode=true
+  dashboardId?: number; // live dashboard only; a public dashboard shows all rows
   config?: ChartTitleConfig; // For dashboard title configuration
   frozenChartConfig?: FrozenChartConfig; // Frozen chart config from report snapshot
   snapshotId?: number; // Report snapshot ID for comments
@@ -171,6 +172,7 @@ export function ChartElementView({
   className,
   isPublicMode = false,
   publicToken,
+  dashboardId,
   config = {},
   frozenChartConfig,
   snapshotId,
@@ -250,6 +252,9 @@ export function ChartElementView({
   const queryParams = new URLSearchParams();
   if (Object.keys(dashboardFilters).length > 0) {
     queryParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
+  }
+  if (dashboardId) {
+    queryParams.append('dashboard_id', String(dashboardId));
   }
 
   // Use public API endpoint if in public mode, otherwise use regular API
@@ -604,7 +609,8 @@ export function ChartElementView({
     tablePageSize,
     dashboardFilters,
     frozenChartConfig ? snapshotId : null,
-    chartId
+    chartId,
+    dashboardId
   );
 
   // Get total rows for table pagination (private mode, only for table charts)
@@ -612,7 +618,8 @@ export function ChartElementView({
     !isPublicMode && isTableChart && isTableReadyToFetch ? chartDataPayload : null,
     dashboardFilters,
     frozenChartConfig ? snapshotId : null,
-    chartId
+    chartId,
+    dashboardId
   );
 
   // Get total rows for table pagination (public mode)
@@ -957,7 +964,8 @@ export function ChartElementView({
   } = useMapDataOverlay(
     !isPublicMode && isMapReadyToFetch ? mapDataOverlayPayload : null,
     frozenChartConfig ? snapshotId : null,
-    chartId
+    chartId,
+    dashboardId
   );
 
   // Use appropriate map data based on mode
@@ -1659,10 +1667,15 @@ export function ChartElementView({
 
       // Pass dashboard filters as query string so the backend can resolve them
       // against the chart's table (mirrors the chart-data-preview pattern).
-      const csvQueryString =
-        !frozenChartConfig && Object.keys(dashboardFilters).length > 0
-          ? `?dashboard_filters=${encodeURIComponent(JSON.stringify(dashboardFilters))}`
-          : '';
+      const csvParams = new URLSearchParams();
+      if (!frozenChartConfig && Object.keys(dashboardFilters).length > 0) {
+        csvParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
+      }
+      if (dashboardId) {
+        csvParams.append('dashboard_id', String(dashboardId));
+        csvParams.append('chart_id', String(chartId));
+      }
+      const csvQueryString = csvParams.toString() ? `?${csvParams.toString()}` : '';
 
       let blob: Blob;
       if (isPublicMode && publicToken) {

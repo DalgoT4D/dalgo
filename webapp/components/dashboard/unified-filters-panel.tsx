@@ -64,6 +64,7 @@ interface UnifiedFiltersPanelProps {
   publicToken?: string;
   initiallyCollapsed?: boolean;
   isReportMode?: boolean;
+  snapshotId?: number; // the report being viewed, in report mode
 }
 
 // Unified sortable filter item component
@@ -78,6 +79,8 @@ interface SortableFilterItemProps {
   isPublicMode?: boolean;
   publicToken?: string;
   isReportMode?: boolean;
+  dashboardId?: number; // live dashboard only; a public dashboard lists all values
+  reportSnapshotId?: number; // in-app report only; a public report lists all values
   groupNarrowingConstraintsJson?: string;
 }
 
@@ -95,6 +98,8 @@ const SortableFilterItem = memo(function SortableFilterItem({
   isPublicMode = false,
   publicToken,
   isReportMode = false,
+  dashboardId,
+  reportSnapshotId,
   groupNarrowingConstraintsJson,
 }: SortableFilterItemProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -129,6 +134,8 @@ const SortableFilterItem = memo(function SortableFilterItem({
           isPublicMode={isPublicMode}
           publicToken={publicToken}
           isReportMode={isReportMode}
+          dashboardId={dashboardId}
+          reportSnapshotId={reportSnapshotId}
           isEditMode={isEditMode}
           showTitle={true}
           compact={true}
@@ -164,6 +171,8 @@ const SortableFilterItem = memo(function SortableFilterItem({
         isPublicMode={isPublicMode}
         publicToken={publicToken}
         isReportMode={isReportMode}
+        dashboardId={dashboardId}
+        reportSnapshotId={reportSnapshotId}
         groupNarrowingConstraintsJson={groupNarrowingConstraintsJson}
       />
     </div>
@@ -185,6 +194,7 @@ export function UnifiedFiltersPanel({
   publicToken,
   initiallyCollapsed = false,
   isReportMode = false,
+  snapshotId,
 }: UnifiedFiltersPanelProps) {
   // getDefaultFilterValues is now imported from @/lib/dashboard-filter-utils
 
@@ -204,6 +214,10 @@ export function UnifiedFiltersPanel({
       : isEditMode
         ? DASHBOARD_FILTER_CONTEXTS.EDIT
         : DASHBOARD_FILTER_CONTEXTS.VIEW;
+  // reports pass dashboardId 0 and public links have their own routes, so neither sends it
+  const liveDashboardId = !isPublicMode && !isReportMode && dashboardId ? dashboardId : undefined;
+  // an in-app report sends its snapshot so a public report lists all values
+  const reportSnapshotId = !isPublicMode && isReportMode ? snapshotId : undefined;
   const { mutate: globalMutate } = useSWRConfig();
   const [isCollapsed, setIsCollapsed] = useState(initiallyCollapsed); // For collapsing entire panel
   const [isFiltersExpanded, setIsFiltersExpanded] = useState(true); // For showing/hiding filter list
@@ -713,6 +727,8 @@ export function UnifiedFiltersPanel({
                             isPublicMode={isPublicMode}
                             publicToken={publicToken}
                             isReportMode={isReportMode}
+                            dashboardId={liveDashboardId}
+                            reportSnapshotId={reportSnapshotId}
                             groupNarrowingConstraintsJson={
                               groupNarrowingConstraintsById.get(filter.id) ?? '[]'
                             }
@@ -751,6 +767,8 @@ export function UnifiedFiltersPanel({
                                 isPublicMode={isPublicMode}
                                 publicToken={publicToken}
                                 isReportMode={isReportMode}
+                                dashboardId={liveDashboardId}
+                                reportSnapshotId={reportSnapshotId}
                                 groupNarrowingConstraintsJson={
                                   groupNarrowingConstraintsById.get(filter.id) ?? '[]'
                                 }
@@ -779,6 +797,8 @@ export function UnifiedFiltersPanel({
                           isPublicMode={isPublicMode}
                           publicToken={publicToken}
                           isReportMode={isReportMode}
+                          dashboardId={liveDashboardId}
+                          reportSnapshotId={reportSnapshotId}
                           groupNarrowingConstraintsJson={
                             groupNarrowingConstraintsById.get(filter.id) ?? '[]'
                           }
@@ -948,6 +968,8 @@ export function UnifiedFiltersPanel({
                             isPublicMode={isPublicMode}
                             publicToken={publicToken}
                             isReportMode={isReportMode}
+                            dashboardId={liveDashboardId}
+                            reportSnapshotId={reportSnapshotId}
                             groupNarrowingConstraintsJson={
                               groupNarrowingConstraintsById.get(filter.id) ?? '[]'
                             }
@@ -986,6 +1008,8 @@ export function UnifiedFiltersPanel({
                                 isPublicMode={isPublicMode}
                                 publicToken={publicToken}
                                 isReportMode={isReportMode}
+                                dashboardId={liveDashboardId}
+                                reportSnapshotId={reportSnapshotId}
                                 groupNarrowingConstraintsJson={
                                   groupNarrowingConstraintsById.get(filter.id) ?? '[]'
                                 }
@@ -1014,6 +1038,8 @@ export function UnifiedFiltersPanel({
                           isPublicMode={isPublicMode}
                           publicToken={publicToken}
                           isReportMode={isReportMode}
+                          dashboardId={liveDashboardId}
+                          reportSnapshotId={reportSnapshotId}
                           groupNarrowingConstraintsJson={
                             groupNarrowingConstraintsById.get(filter.id) ?? '[]'
                           }

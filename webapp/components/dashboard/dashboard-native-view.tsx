@@ -308,6 +308,8 @@ export function DashboardNativeView({
     : WIDGET_NAVIGATION_SOURCES.DASHBOARD;
   // the row access preview also turns this off: the chart pages it opens would lose the previewed person
   const showWidgetNavigation = !isPublicMode && !isEmbedMode && !isPrintMode && !isRowAccessPreview;
+  // sent with each data request so a public dashboard shows all rows;public links don't need it
+  const liveDashboardId = !isPublicMode && !isReportMode ? dashboardId : undefined;
   const [selectedFilters, setSelectedFilters] = useState<AppliedFilters>(() => {
     // In report mode, dashboardData is pre-fetched so filters are available immediately.
     // Compute defaults synchronously to avoid a double-render cycle with empty filters.
@@ -729,6 +731,7 @@ export function DashboardNativeView({
               className="h-full"
               isPublicMode={isPublicMode}
               publicToken={publicToken}
+              dashboardId={liveDashboardId}
               config={component.config}
               frozenChartConfig={
                 isReportMode && frozenChartConfigs
@@ -798,6 +801,7 @@ export function DashboardNativeView({
               publicToken={publicToken}
               isPublicMode={isPublicMode}
               isReportMode={isReportMode}
+              dashboardId={liveDashboardId}
               commentStates={isReportMode ? commentStates : undefined}
               onCommentStateChange={isReportMode ? onCommentStateChange : undefined}
               autoOpenCommentChartId={isReportMode ? autoOpenCommentChartId : undefined}
@@ -853,6 +857,8 @@ export function DashboardNativeView({
               onChange={handleFilterChange}
               isPublicMode={isPublicMode}
               publicToken={publicToken}
+              dashboardId={liveDashboardId}
+              reportSnapshotId={!isPublicMode && isReportMode ? snapshotId : undefined}
             />
           </div>
         );
@@ -1358,6 +1364,7 @@ export function DashboardNativeView({
           appliedFiltersCount={appliedFiltersCount}
           className="px-4 pb-2"
           isReportMode={isReportMode}
+          snapshotId={isReportMode ? snapshotId : undefined}
         />
       )}
       {/* Main Content Area */}
@@ -1377,6 +1384,7 @@ export function DashboardNativeView({
             publicToken={publicToken}
             initiallyCollapsed={showMinimalHeader || isPublicMode || isReportMode}
             isReportMode={isReportMode}
+            snapshotId={isReportMode ? snapshotId : undefined}
           />
         )}
 

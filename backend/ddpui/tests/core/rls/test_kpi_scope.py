@@ -11,6 +11,7 @@ from ddpui.core.kpi.kpi_service import KPIService
 from ddpui.core.metric.metric_service import MetricService
 from ddpui.core.rls import schema_cache
 from ddpui.core.rls.row_scope import RowScope
+from ddpui.models.dashboard import Dashboard
 from ddpui.models.metric import KPI, Metric
 from ddpui.models.rls import OrgRls, OrgRlsSheet
 from ddpui.tests.api_tests.test_user_org_api import mock_request
@@ -98,6 +99,61 @@ def test_kpi_routes_use_the_callers_scope(
 
     kpi_api.get_kpi_data(mock_request(admin), kpi_id=kpi.id)
     assert get_data.call_args.kwargs["scope"].unrestricted is True
+
+
+def _kpi(org, admin, name):  # pylint: disable=redefined-outer-name
+    metric = Metric.objects.create(
+        name=name,
+        schema_name="prod",
+        table_name="silt",
+        column="visits",
+        aggregation="sum",
+        org=org,
+        created_by=admin,
+        last_modified_by=admin,
+    )
+    return KPI.objects.create(
+        metric=metric,
+        name=name,
+        direction="increase",
+        time_grain="monthly",
+        org=org,
+        created_by=admin,
+        last_modified_by=admin,
+    )
+
+
+@patch.object(KPIService, "get_kpi_data", return_value={"data": {}, "echarts_config": {}})
+def test_kpi_on_a_public_dashboard_shows_all_rows_to_a_member(
+    get_data, org
+):  # pylint: disable=redefined-outer-name
+    admin = _orguser(org, "admin@test.com", "admin")
+    member = _member_with_rules(org)
+    kpi_on_dashboard = _kpi(org, admin, "Visits")
+    kpi_not_on_dashboard = _kpi(org, admin, "Other")
+    public_dashboard = Dashboard.objects.create(
+        org=org,
+        title="Visits",
+        is_public=True,
+        tabs=[
+            {
+                "components": {
+                    "kpi_component": {"type": "kpi", "config": {"kpiId": kpi_on_dashboard.id}}
+                }
+            }
+        ],
+    )
+
+    kpi_api.get_kpi_data(
+        mock_request(member), kpi_id=kpi_on_dashboard.id, dashboard_id=public_dashboard.id
+    )
+    assert get_data.call_args.kwargs["scope"].unrestricted is True
+
+    # naming the public dashboard doesn't unlock a KPI that isn't on it
+    kpi_api.get_kpi_data(
+        mock_request(member), kpi_id=kpi_not_on_dashboard.id, dashboard_id=public_dashboard.id
+    )
+    assert get_data.call_args.kwargs["scope"].rows == ({"district": ["Pune"]},)
 
 
 @patch.object(MetricService, "preview_metric_value", return_value={"value": 1, "error": None})

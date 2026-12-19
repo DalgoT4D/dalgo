@@ -11,6 +11,7 @@ from ddpui.api import charts_api
 from ddpui.core.charts import charts_service, maps_service
 from ddpui.core.rls import schema_cache
 from ddpui.core.rls.row_scope import RowScope
+from ddpui.models.dashboard import Dashboard
 from ddpui.models.org import Org, OrgFeatureFlag, OrgWarehouse
 from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.org_user import OrgUser
@@ -94,6 +95,165 @@ def test_chart_data_route_uses_the_callers_scope(
 
     charts_api.get_chart_data_by_id(mock_request(admin), chart_id=chart.id)
     assert generate.call_args.kwargs["scope"].unrestricted is True
+
+
+def _chart_on_dashboard(org, admin, title, chart_type, extra_config):
+    return Chart.objects.create(
+        title=title,
+        chart_type=chart_type,
+        schema_name="prod",
+        table_name="silt",
+        extra_config=extra_config,
+        created_by=admin,
+        last_modified_by=admin,
+        org=org,
+    )
+
+
+def _dashboard_with_charts(org, charts, is_public):
+    components = {
+        f"chart_{chart.id}": {"type": "chart", "config": {"chartId": chart.id}} for chart in charts
+    }
+    return Dashboard.objects.create(
+        org=org, title="Visits", is_public=is_public, tabs=[{"components": components}]
+    )
+
+
+@patch.object(charts_api, "WarehouseFactory")
+def test_chart_on_a_public_dashboard_shows_all_rows_to_a_member(
+    _factory, org
+):  # pylint: disable=redefined-outer-name
+    admin = _orguser(org, "admin@test.com", "admin")
+    member = _orguser(org, "member1@test.com", "member")
+    sheet = OrgRlsSheet.objects.create(
+        org=org, status=OrgRlsSheet.Status.LIVE, file_name="list.csv", scope_columns=["district"]
+    )
+    OrgRls.objects.create(sheet=sheet, orguser=member, scope_values={"district": ["Pune"]})
+    bar_chart = _chart_on_dashboard(
+        org,
+        admin,
+        "Visits by district",
+        "bar",
+        {"dimension_column": "district", "metrics": [{"column": "visits", "aggregation": "sum"}]},
+    )
+    pivot_chart = _chart_on_dashboard(
+        org,
+        admin,
+        "Visits pivot",
+        "pivot_table",
+        {
+            "row_dimensions": ["district"],
+            "metrics": [{"column": "visits", "aggregation": "sum"}],
+        },
+    )
+    chart_not_on_dashboard = _chart_on_dashboard(
+        org,
+        admin,
+        "Other",
+        "bar",
+        {"dimension_column": "district", "metrics": [{"column": "visits", "aggregation": "sum"}]},
+    )
+    public_dashboard = _dashboard_with_charts(org, [bar_chart, pivot_chart], is_public=True)
+
+    with patch.object(
+        charts_api,
+        "generate_chart_data_and_config",
+        return_value={"data": {}, "echarts_config": {}},
+    ) as generate:
+        charts_api.get_chart_data_by_id(
+            mock_request(member), chart_id=bar_chart.id, dashboard_id=public_dashboard.id
+        )
+        assert generate.call_args.kwargs["scope"].unrestricted is True
+
+        # naming the public dashboard doesn't unlock a chart that isn't on it
+        charts_api.get_chart_data_by_id(
+            mock_request(member),
+            chart_id=chart_not_on_dashboard.id,
+            dashboard_id=public_dashboard.id,
+        )
+        assert generate.call_args.kwargs["scope"].rows == ({"district": ["Pune"]},)
+
+    # a pivot table runs its own query pipeline; it gets the same all-rows scope
+    with patch.object(charts_api, "get_pivot_table_data", return_value={}) as pivot_data:
+        charts_api.get_chart_data_by_id(
+            mock_request(member), chart_id=pivot_chart.id, dashboard_id=public_dashboard.id
+        )
+        assert pivot_data.call_args.kwargs["scope"].unrestricted is True
+
+
+def _table_request(table_name):
+    return ChartDataPayload(
+        chart_type="table", schema_name="prod", table_name=table_name, dimensions=["district"]
+    )
+
+
+def _map_request(table_name):
+    return MapDataOverlayPayload(
+        schema_name="prod",
+        table_name=table_name,
+        geographic_column="district",
+        value_column="visits",
+        metrics=[ChartMetric(aggregation="sum", column="visits")],
+    )
+
+
+@pytest.mark.parametrize(
+    "route, service, service_function, service_result, build_request",
+    [
+        (
+            "get_chart_data_preview",
+            charts_service,
+            "get_chart_data_table_preview",
+            {},
+            _table_request,
+        ),
+        (
+            "get_chart_data_preview_total_rows",
+            charts_service,
+            "get_chart_data_total_rows",
+            0,
+            _table_request,
+        ),
+        (
+            "get_map_data_overlay",
+            charts_service,
+            "execute_map_data_overlay",
+            {"count": 0},
+            _map_request,
+        ),
+        ("download_chart_data_csv", charts_api, "stream_chart_data_csv", iter([]), _table_request),
+    ],
+)
+@patch.object(charts_service, "get_warehouse_client")
+def test_public_dashboard_shows_all_rows_only_for_the_charts_own_table(
+    _client, route, service, service_function, service_result, build_request, org
+):  # pylint: disable=redefined-outer-name,too-many-arguments
+    admin = _orguser(org, "admin@test.com", "admin")
+    member = _orguser(org, "member1@test.com", "member")
+    sheet = OrgRlsSheet.objects.create(
+        org=org, status=OrgRlsSheet.Status.LIVE, file_name="list.csv", scope_columns=["district"]
+    )
+    OrgRls.objects.create(sheet=sheet, orguser=member, scope_values={"district": ["Pune"]})
+    chart = _chart_on_dashboard(org, admin, "Visits", "table", {})
+    public_dashboard = _dashboard_with_charts(org, [chart], is_public=True)
+
+    with patch.object(service, service_function, return_value=service_result) as query:
+        getattr(charts_api, route)(
+            mock_request(member),
+            payload=build_request("silt"),
+            dashboard_id=public_dashboard.id,
+            chart_id=chart.id,
+        )
+        assert query.call_args.kwargs["scope"].unrestricted is True
+
+        # the same chart id with another table, as if edited in devtools: the Member's rows only
+        getattr(charts_api, route)(
+            mock_request(member),
+            payload=build_request("beneficiaries"),
+            dashboard_id=public_dashboard.id,
+            chart_id=chart.id,
+        )
+        assert query.call_args.kwargs["scope"].rows == ({"district": ["Pune"]},)
 
 
 @patch.object(charts_api, "stream_chart_data_csv", return_value=iter([]))

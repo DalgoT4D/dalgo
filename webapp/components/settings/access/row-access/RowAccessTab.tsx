@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, FileText, TriangleAlert, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { buildDocsUrl } from '@/components/ui/docs-link';
@@ -205,7 +206,7 @@ function FileRow({
 export function RowAccessTab() {
   const { orgPreferences, isLoading, mutate } = useOrgPreferences();
   const enabled = orgPreferences?.row_access_enabled ?? false;
-  const { sheets, mutate: mutateSheets } = useRlsSheets(enabled);
+  const { sheets, isLoading: sheetsLoading, mutate: mutateSheets } = useRlsSheets(enabled);
 
   const [isSaving, setIsSaving] = useState(false);
   const [confirmOffOpen, setConfirmOffOpen] = useState(false);
@@ -356,6 +357,17 @@ export function RowAccessTab() {
       toastError.api(error, 'Could not download the template');
     }
   };
+
+  // until the switch and the saved sheet are known, show a placeholder, not an empty first-time state
+  if (isLoading || (enabled && sheetsLoading)) {
+    return (
+      <div className="bg-white border rounded-lg p-6 space-y-4" data-testid="row-access-loading">
+        <Skeleton className="h-6 w-64" />
+        <Skeleton className="h-4 w-full max-w-xl" />
+        <Skeleton className="h-10 w-full" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

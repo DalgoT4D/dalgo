@@ -24,10 +24,12 @@ import { updateRowAccess } from '@/hooks/api/useAccess';
 
 let runningTask: RlsRunningTask | null = null;
 let taskProgress: RlsTaskProgress | null = null;
+let sheetsLoading = false;
 
 jest.mock('@/hooks/api/useRowAccess', () => ({
-  useRlsSheets: (): { sheets: RlsSheets; mutate: jest.Mock } => ({
-    sheets: { live: null, draft: null, running_task: runningTask },
+  useRlsSheets: (): { sheets: RlsSheets | undefined; isLoading: boolean; mutate: jest.Mock } => ({
+    sheets: sheetsLoading ? undefined : { live: null, draft: null, running_task: runningTask },
+    isLoading: sheetsLoading,
     mutate: jest.fn(),
   }),
   useRlsTask: (): RlsTaskProgress | null => taskProgress,
@@ -48,6 +50,17 @@ describe('RowAccessTab', () => {
     rowAccessEnabled = false;
     runningTask = null;
     taskProgress = null;
+    sheetsLoading = false;
+  });
+
+  it('shows a loading placeholder, not the upload buttons, while the sheets load', () => {
+    rowAccessEnabled = true;
+    sheetsLoading = true;
+    render(<RowAccessTab />);
+
+    expect(screen.getByTestId('row-access-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('row-access-upload-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('row-access-template-btn')).not.toBeInTheDocument();
   });
 
   it('starts off and turns row access on', async () => {

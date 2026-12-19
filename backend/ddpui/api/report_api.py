@@ -161,7 +161,11 @@ def get_report_chart_data(
                 logger.error(f"Invalid dashboard_filters JSON: {dashboard_filters}")
 
         result = ReportService.get_report_chart_data(
-            snapshot_id, chart_id, orguser.org, parsed_filters, scope=row_scope.for_request(request)
+            snapshot_id,
+            chart_id,
+            orguser.org,
+            parsed_filters,
+            scope=row_scope.for_report_request(request, snapshot_id),
         )
         return ChartDataResponse(data=result["data"], echarts_config=result["echarts_config"])
     except SnapshotNotFoundError as err:
@@ -195,7 +199,7 @@ def get_report_kpi_data(
             kpi_id,
             orguser.org,
             dashboard_filters=parsed_filters,
-            scope=row_scope.for_request(request),
+            scope=row_scope.for_report_request(request, snapshot_id),
         )
         return ChartDataResponse(data=result["data"], echarts_config=result["echarts_config"])
     except SnapshotNotFoundError as err:
@@ -228,7 +232,11 @@ def get_report_map_data(
                 logger.error(f"Invalid dashboard_filters JSON: {dashboard_filters}")
 
         result = ReportService.get_report_map_data(
-            snapshot_id, chart_id, orguser.org, parsed_filters, scope=row_scope.for_request(request)
+            snapshot_id,
+            chart_id,
+            orguser.org,
+            parsed_filters,
+            scope=row_scope.for_report_request(request, snapshot_id),
         )
         return {**result, "is_valid": True}
     except SnapshotNotFoundError as err:
@@ -274,7 +282,7 @@ def get_report_table_data(
             page,
             limit,
             parsed_filters,
-            scope=row_scope.for_request(request),
+            scope=row_scope.for_report_request(request, snapshot_id),
         )
         return DataPreviewResponse(
             columns=result.get("columns", []),
@@ -323,7 +331,11 @@ def get_report_table_total_rows(
                 parsed_filters = None
 
         return ReportService.get_report_table_total_rows(
-            snapshot_id, chart_id, orguser.org, parsed_filters, scope=row_scope.for_request(request)
+            snapshot_id,
+            chart_id,
+            orguser.org,
+            parsed_filters,
+            scope=row_scope.for_report_request(request, snapshot_id),
         )
     except SnapshotNotFoundError as err:
         raise HttpError(404, str(err)) from err
@@ -442,7 +454,7 @@ def export_report_pdf(request, snapshot_id: int, payload: ExportPdfRequest = Non
             snapshot_id,
             share_token,
             dashboard_filters=dashboard_filters,
-            render_as=row_scope.pdf_render_as(orguser.org, orguser),
+            render_as=row_scope.report_pdf_render_as(snapshot, orguser),
         )
 
         safe_title = "".join(c for c in snapshot.title if c.isalnum() or c in " -_").strip()
