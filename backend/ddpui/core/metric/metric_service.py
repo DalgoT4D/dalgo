@@ -19,6 +19,7 @@ from ddpui.models.org_user import OrgUser
 from ddpui.models.visualization import Chart
 from ddpui.schemas.metric_schema import MetricPayload
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import UNRESTRICTED, RowScope
 from ddpui.utils.warehouse.client.warehouse_factory import WarehouseFactory
 from ddpui.utils.custom_logger import CustomLogger
 
@@ -147,7 +148,7 @@ class MetricService:
         try:
             warehouse = WarehouseFactory.get_warehouse_client(org_warehouse)
             qb = AggQueryBuilder()
-            qb.fetch_from(payload.table_name, payload.schema_name)
+            qb.fetch_from(payload.table_name, payload.schema_name, UNRESTRICTED)
 
             if payload.column_expression:
                 qb.add_column(literal_column(payload.column_expression).label("metric_value"))
@@ -320,7 +321,7 @@ class MetricService:
         return metric_name
 
     @staticmethod
-    def preview_metric_value(metric_id: int, org: Org) -> dict:
+    def preview_metric_value(metric_id: int, org: Org, *, scope: RowScope) -> dict:
         """Compute the current value of a metric."""
         metric = MetricService.get_metric(metric_id, org)
         org_warehouse = OrgWarehouse.objects.filter(org=org).first()
@@ -328,21 +329,23 @@ class MetricService:
             return {"value": None, "error": "Warehouse not configured"}
 
         try:
-            value = MetricService.compute_metric_value(metric, org_warehouse)
+            value = MetricService.compute_metric_value(metric, org_warehouse, scope=scope)
             return {"value": value, "error": None}
         except Exception as e:
             logger.error(f"Error computing metric {metric_id} value: {str(e)}")
             return {"value": None, "error": str(e)}
 
     @staticmethod
-    def compute_metric_value(metric: Metric, org_warehouse: OrgWarehouse) -> Any:
+    def compute_metric_value(
+        metric: Metric, org_warehouse: OrgWarehouse, *, scope: RowScope
+    ) -> Any:
         """Build and execute a query to compute the metric's scalar value."""
-        value, _ = MetricService.compute_metric_value_with_sql(metric, org_warehouse)
+        value, _ = MetricService.compute_metric_value_with_sql(metric, org_warehouse, scope=scope)
         return value
 
     @staticmethod
     def compute_metric_value_with_sql(
-        metric: Metric, org_warehouse: OrgWarehouse
+        metric: Metric, org_warehouse: OrgWarehouse, *, scope: RowScope
     ) -> Tuple[Optional[float], str]:
         """Same as `compute_metric_value` but also returns the executed SQL string.
 
@@ -352,7 +355,7 @@ class MetricService:
         """
         warehouse = WarehouseFactory.get_warehouse_client(org_warehouse)
         qb = AggQueryBuilder()
-        qb.fetch_from(metric.table_name, metric.schema_name)
+        qb.fetch_from(metric.table_name, metric.schema_name, scope)
 
         if metric.column_expression:
             qb.add_column(literal_column(metric.column_expression).label("metric_value"))

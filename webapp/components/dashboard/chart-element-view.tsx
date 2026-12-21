@@ -60,6 +60,10 @@ import {
 } from '@/lib/chart-formatting-utils';
 import { applyStackedBarLabels } from '@/lib/stacked-bar-utils';
 import { resolveDrillDownGeoJSON } from '@/lib/map-drilldown-utils';
+import {
+  useAutoDrillSingleRegion,
+  isAutoDrillEnabled,
+} from '@/components/charts/map/useAutoDrillSingleRegion';
 import { ChartTypes, type ChartDataPayload, type ChartDimension } from '@/types/charts';
 import { CHART_DRILL_SOURCES } from '@/constants/analytics';
 import { useDrillDownAnalytics } from '@/components/charts/useDrillDownAnalytics';
@@ -136,6 +140,7 @@ interface ChartElementViewProps {
   className?: string;
   isPublicMode?: boolean;
   publicToken?: string; // Required when isPublicMode=true
+  dashboardId?: number; // live dashboard only; a public dashboard shows all rows
   config?: ChartTitleConfig; // For dashboard title configuration
   frozenChartConfig?: FrozenChartConfig; // Frozen chart config from report snapshot
   snapshotId?: number; // Report snapshot ID for comments
@@ -167,6 +172,7 @@ export function ChartElementView({
   className,
   isPublicMode = false,
   publicToken,
+  dashboardId,
   config = {},
   frozenChartConfig,
   snapshotId,
@@ -246,6 +252,9 @@ export function ChartElementView({
   const queryParams = new URLSearchParams();
   if (Object.keys(dashboardFilters).length > 0) {
     queryParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
+  }
+  if (dashboardId) {
+    queryParams.append('dashboard_id', String(dashboardId));
   }
 
   // Use public API endpoint if in public mode, otherwise use regular API
@@ -600,7 +609,8 @@ export function ChartElementView({
     tablePageSize,
     dashboardFilters,
     frozenChartConfig ? snapshotId : null,
-    chartId
+    chartId,
+    dashboardId
   );
 
   // Get total rows for table pagination (private mode, only for table charts)
@@ -608,7 +618,8 @@ export function ChartElementView({
     !isPublicMode && isTableChart && isTableReadyToFetch ? chartDataPayload : null,
     dashboardFilters,
     frozenChartConfig ? snapshotId : null,
-    chartId
+    chartId,
+    dashboardId
   );
 
   // Get total rows for table pagination (public mode)
@@ -953,7 +964,8 @@ export function ChartElementView({
   } = useMapDataOverlay(
     !isPublicMode && isMapReadyToFetch ? mapDataOverlayPayload : null,
     frozenChartConfig ? snapshotId : null,
-    chartId
+    chartId,
+    dashboardId
   );
 
   // Use appropriate map data based on mode
@@ -1012,8 +1024,6 @@ export function ChartElementView({
           return;
         }
 
-        toast.success(`Drilling down to ${nextLevel.label.toLowerCase()} in ${regionName}`);
-
         // Create drill-down level for dynamic system
         const newLevel: DrillDownLevel = {
           level: currentLevel + 1,
@@ -1034,7 +1044,6 @@ export function ChartElementView({
         return;
       } else {
         // No more levels available in dynamic system
-        toast.info('No further drill-down levels configured');
         return;
       }
     }
@@ -1062,8 +1071,6 @@ export function ChartElementView({
       }
 
       if (nextGeographicColumn) {
-        toast.success(`Drilling down to ${levelName} in ${regionName}`);
-
         // Create drill-down level for simplified system
         // Find the region ID for the clicked region (e.g., Karnataka)
         const selectedRegion = regions?.find(
@@ -1099,14 +1106,12 @@ export function ChartElementView({
         return;
       } else {
         // No more levels available in simplified system
-        toast.info('No further drill-down levels configured');
         return;
       }
     }
 
     // Fallback to legacy layers system
     if (!chart?.extra_config?.layers) {
-      toast.info('No further drill-down levels configured');
       return;
     }
 
@@ -1115,14 +1120,12 @@ export function ChartElementView({
 
     if (!nextLayer) {
       // No next layer configured
-      toast.info('No further drill-down levels configured');
       return;
     }
 
     // Validate drill-down is possible for the clicked region
     let nextGeojsonId = nextLayer.geojson_id;
     let regionSupported = true;
-    let validationMessage = '';
 
     // If this layer has specific regions configured, check if clicked region is supported
     if (nextLayer.selected_regions && nextLayer.selected_regions.length > 0) {
@@ -1132,7 +1135,6 @@ export function ChartElementView({
 
       if (!matchingRegion) {
         regionSupported = false;
-        validationMessage = `Drill-down not available for "${regionName}". This region is not configured for the next level.`;
       } else if (matchingRegion.geojson_id) {
         nextGeojsonId = matchingRegion.geojson_id;
       }
@@ -1141,12 +1143,10 @@ export function ChartElementView({
     // Validate that we have a valid geojson_id
     if (regionSupported && (!nextGeojsonId || nextGeojsonId === 0)) {
       regionSupported = false;
-      validationMessage = `Drill-down not available for "${regionName}". Geographic data is not configured for this region.`;
     }
 
-    // If region is not supported, show toast and exit
+    // If region is not supported, exit quietly (no drill-down toasts on dashboards)
     if (!regionSupported) {
-      toast.info(validationMessage);
       return;
     }
 
@@ -1168,6 +1168,19 @@ export function ChartElementView({
 
     setDrillDownPath([...drillDownPath, newLevel]);
   };
+
+  // Open directly at the child level when only one region has data (opt-in per chart).
+  // Covers dashboard view, public dashboards and report snapshots.
+  useAutoDrillSingleRegion({
+    enabled:
+      effectiveChart?.chart_type === ChartTypes.MAP &&
+      isAutoDrillEnabled(effectiveChart?.extra_config?.geographic_hierarchy),
+    isAtBaseLevel: drillDownPath.length === 0,
+    canDrill: Boolean(regions?.length),
+    mapRows: mapDataOverlay?.data,
+    payloadKey: JSON.stringify(mapDataOverlayPayload),
+    drillInto: (regionName) => handleRegionClick(regionName, null),
+  });
 
   // Handle drill up to a specific level
   const handleDrillUp = (targetLevel: number) => {
@@ -1654,10 +1667,15 @@ export function ChartElementView({
 
       // Pass dashboard filters as query string so the backend can resolve them
       // against the chart's table (mirrors the chart-data-preview pattern).
-      const csvQueryString =
-        !frozenChartConfig && Object.keys(dashboardFilters).length > 0
-          ? `?dashboard_filters=${encodeURIComponent(JSON.stringify(dashboardFilters))}`
-          : '';
+      const csvParams = new URLSearchParams();
+      if (!frozenChartConfig && Object.keys(dashboardFilters).length > 0) {
+        csvParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
+      }
+      if (dashboardId) {
+        csvParams.append('dashboard_id', String(dashboardId));
+        csvParams.append('chart_id', String(chartId));
+      }
+      const csvQueryString = csvParams.toString() ? `?${csvParams.toString()}` : '';
 
       let blob: Blob;
       if (isPublicMode && publicToken) {

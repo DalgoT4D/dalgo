@@ -55,7 +55,6 @@ from ddpui.auth import (
 )
 from ddpui.api.report_api import (
     list_snapshots,
-    create_snapshot,
     get_snapshot_view,
     update_snapshot,
     delete_snapshot,
@@ -70,9 +69,7 @@ from ddpui.api.report_api import (
     export_report_pdf,
 )
 from ddpui.schemas.report_schema import (
-    SnapshotCreate,
     SnapshotUpdate,
-    DateColumnSchema,
     CommentCreate,
     CommentUpdate,
     MarkReadRequest,
@@ -254,13 +251,8 @@ class TestRolePermissionsLoaded:
         assert "can_share_dashboards" in request.permissions
 
     def test_member_has_all_dashboard_permissions(self, guest_user):
-        # resource-sharing model: all roles can manage their own dashboards;
-        # access control governs visibility, not creation rights
         request = mock_request(guest_user)
         assert "can_view_dashboards" in request.permissions
-        assert "can_create_dashboards" in request.permissions
-        assert "can_edit_dashboards" in request.permissions
-        assert "can_delete_dashboards" in request.permissions
         assert "can_share_dashboards" in request.permissions
 
 
@@ -332,22 +324,6 @@ class TestGuestReportRestrictions:
     resources owned by others.
     """
 
-    def test_member_can_reach_create_snapshot_endpoint(self, guest_user):
-        # member now has can_create_dashboards; permission check passes,
-        # 400 (not 403) means the endpoint was reached
-        request = mock_request(guest_user)
-        payload = SnapshotCreate(
-            title="Member Report",
-            dashboard_id=1,
-            date_column=DateColumnSchema(
-                schema_name="public", table_name="orders", column_name="created_at"
-            ),
-            period_end=date(2026, 3, 31),
-        )
-        with pytest.raises(HttpError) as exc_info:
-            create_snapshot(request, payload)
-        assert exc_info.value.status_code == 400  # dashboard not found, not 403 permission denied
-
     def test_guest_cannot_update_snapshot(self, guest_user, snapshot):
         request = mock_request(guest_user)
         payload = SnapshotUpdate(summary="Guest edit attempt")
@@ -405,15 +381,6 @@ class TestNonGuestReportAccess:
 
 class TestGuestCommentRestrictions:
     """Member can create comments; cannot update/delete comments they don't own."""
-
-    @patch("ddpui.core.reports.mention_service.MentionService.process_mentions")
-    def test_member_can_create_comment(self, mock_mentions, guest_user, snapshot):
-        # member has can_edit_dashboards + VIEW floor access → comment creation succeeds
-        request = mock_request(guest_user)
-        payload = CommentCreate(target_type="summary", content="Member comment")
-        response = create_comment(request, snapshot_id=snapshot.id, payload=payload)
-        assert response["success"] is True
-        Comment.objects.filter(id=response["data"]["id"]).delete()
 
     def test_guest_cannot_update_comment(self, guest_user, snapshot, comment):
         request = mock_request(guest_user)

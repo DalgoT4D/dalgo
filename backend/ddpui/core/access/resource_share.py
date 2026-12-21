@@ -26,7 +26,7 @@ from ddpui.models.resource_share import (
     ResourceSharePrincipalType,
     ResourceType,
 )
-from ddpui.models.role_based_access import Role
+from ddpui.models.role_based_access import Role, RoleSlug
 from ddpui.schemas.access.resource_share_schema import (
     CascadeSourceSchema,
     PendingGrantPayload,
@@ -38,6 +38,17 @@ from ddpui.schemas.access.resource_share_schema import (
 class GrantError(Exception):
     """Business-rule violation with a user-facing message. The API layer
     catches this and returns 400."""
+
+
+MEMBER_EDIT_SHARE_ERROR = "Members are view-only. Share with View, or make them an Analyst."
+
+
+def _is_member_orguser(orguser_id) -> bool:
+    return OrgUser.objects.filter(id=orguser_id, new_role__slug=RoleSlug.MEMBER).exists()
+
+
+def _is_member_role(role_uuid) -> bool:
+    return Role.objects.filter(uuid=role_uuid, slug=RoleSlug.MEMBER).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +352,13 @@ def add_grants(
             raise GrantError("cannot add a direct share for the resource owner")
 
         if (
+            grant.principal_type == ResourceSharePrincipalType.USER
+            and grant.access_level == AccessLevel.EDIT
+            and _is_member_orguser(grant.principal_id)
+        ):
+            raise GrantError(MEMBER_EDIT_SHARE_ERROR)
+
+        if (
             grant.principal_type == ResourceSharePrincipalType.GROUP
             and owner_orguser_id is not None
             and OrgUserGroupMember.objects.filter(
@@ -412,6 +430,9 @@ def add_grants(
     # 2) Pending emails — either an Invitation (fresh email) or a direct user
     # grant (existing Dalgo user just added to this org). See _resolve_pending_email.
     for pending in pending_grants:
+        # new people are invited with invite_role_uuid; a Member invite can't get Edit
+        if pending.access_level == AccessLevel.EDIT and _is_member_role(invite_role_uuid):
+            raise GrantError(MEMBER_EDIT_SHARE_ERROR)
         kind, resolved_id = _resolve_pending_email(org, orguser, pending.email, invite_role_uuid)
 
         if kind == "user":
@@ -481,6 +502,18 @@ def update_grant(orguser: OrgUser, share_id: int, access_level: AccessLevel) -> 
         raise GrantError(
             "cascade-derived access cannot be changed directly; update via the parent dashboard"
         )
+    if access_level == AccessLevel.EDIT:
+        is_member_user = (
+            share.principal_type == ResourceSharePrincipalType.USER
+            and _is_member_orguser(share.principal_id)
+        )
+        is_member_invite = (
+            share.invitation is not None
+            and share.invitation.invited_new_role is not None
+            and share.invitation.invited_new_role.slug == RoleSlug.MEMBER
+        )
+        if is_member_user or is_member_invite:
+            raise GrantError(MEMBER_EDIT_SHARE_ERROR)
 
     share.access_level = access_level
     share.save(update_fields=["access_level"])

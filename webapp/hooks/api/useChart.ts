@@ -1,25 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import useSWR from 'swr';
 import useSWRMutation from 'swr/mutation';
-import { useWarehouse } from './useWarehouse';
+import type { WarehouseTable } from '@/types/explore';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import type {
-  Chart,
   ChartCreate,
   ChartUpdate,
   ChartDataPayload,
-  ChartDataResponse,
+  ChartFilter,
   ChartMetric,
-  DataPreviewResponse,
 } from '@/types/charts';
-import { DashboardFilter } from './useDashboards';
-import { ResolvedDashboardFilter } from '@/lib/dashboard-filter-utils';
 
 // Fetchers
 const chartsFetcher = (url: string) => apiGet(url);
 const chartFetcher = (url: string) => apiGet(url);
 const chartDataFetcher = ([url, data]: [string, ChartDataPayload]) => apiPost(url, data);
-const dataPreviewFetcher = ([url, data]: [string, ChartDataPayload]) => apiPost(url, data);
 
 // Mutations
 const createChart = (url: string, { arg }: { arg: ChartCreate }) => apiPost(url, arg);
@@ -89,9 +84,10 @@ export function useChartDataPreview(
   payload: ChartDataPayload | null,
   page: number = 1,
   pageSize: number = 50,
-  dashboardFilters: Record<string, any> = {},
+  dashboardFilters: Record<string, unknown> = {},
   snapshotId?: number | null,
-  chartId?: number | null
+  chartId?: number | null,
+  dashboardId?: number | null // live dashboard only; a public dashboard shows all rows
 ) {
   // Create a stable key that includes pagination parameters and dashboard filters
   const filterHash =
@@ -99,7 +95,9 @@ export function useChartDataPreview(
   const baseUrl = snapshotId
     ? `/api/reports/${snapshotId}/charts/${chartId}/table-data/`
     : '/api/charts/chart-data-preview/';
-  const swrKey = payload ? [baseUrl, payload, page, pageSize, filterHash, snapshotId] : null;
+  const swrKey = payload
+    ? [baseUrl, payload, page, pageSize, filterHash, snapshotId, dashboardId]
+    : null;
 
   return useSWR(
     swrKey,
@@ -120,6 +118,10 @@ export function useChartDataPreview(
       if (filters && Object.keys(dashboardFilters).length > 0) {
         queryParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
       }
+      if (dashboardId && chartId && !snapshotId) {
+        queryParams.append('dashboard_id', String(dashboardId));
+        queryParams.append('chart_id', String(chartId));
+      }
 
       // Use the centralized API client with query parameters
       return apiPost(`${url}?${queryParams}`, snapshotId ? {} : data);
@@ -130,9 +132,10 @@ export function useChartDataPreview(
 // Chart data preview total rows hook — same live-vs-report split as useChartDataPreview.
 export function useChartDataPreviewTotalRows(
   payload: ChartDataPayload | null,
-  dashboardFilters: Record<string, any> = {},
+  dashboardFilters: Record<string, unknown> = {},
   snapshotId?: number | null,
-  chartId?: number | null
+  chartId?: number | null,
+  dashboardId?: number | null // live dashboard only; a public dashboard shows all rows
 ) {
   // Create a stable key that includes dashboard filters
   const filterHash =
@@ -140,13 +143,17 @@ export function useChartDataPreviewTotalRows(
   const baseUrl = snapshotId
     ? `/api/reports/${snapshotId}/charts/${chartId}/table-data/total-rows/`
     : '/api/charts/chart-data-preview/total-rows/';
-  const swrKey = payload ? [baseUrl, payload, filterHash, snapshotId] : null;
+  const swrKey = payload ? [baseUrl, payload, filterHash, snapshotId, dashboardId] : null;
 
   return useSWR(swrKey, ([url, data, filters]: [string, ChartDataPayload, string]) => {
     // Add dashboard filters as query parameters if present
     const queryParams = new URLSearchParams();
     if (filters && Object.keys(dashboardFilters).length > 0) {
       queryParams.append('dashboard_filters', JSON.stringify(dashboardFilters));
+    }
+    if (dashboardId && chartId && !snapshotId) {
+      queryParams.append('dashboard_id', String(dashboardId));
+      queryParams.append('chart_id', String(chartId));
     }
 
     // Use the centralized API client with query parameters
@@ -171,26 +178,30 @@ export function useSchemas() {
 }
 
 export function useTables(schema: string | null) {
-  return useSWR<any[]>(schema ? `/api/warehouse/tables/${schema}` : null, apiGet);
+  return useSWR<string[]>(schema ? `/api/warehouse/tables/${schema}` : null, apiGet);
 }
 
-// Hook to get all tables from all schemas using optimized sync_tables API
+// sync_tables returns 404 when the org has not set up a warehouse yet
+const NO_WAREHOUSE_STATUS = 404;
+
+// Hook to get all tables from all schemas using optimized sync_tables API.
+// Reads the warehouse directly — deliberately does NOT go through useWarehouse(),
+// which calls Airbyte and would hide the dataset list whenever Airbyte is down.
 export function useAllSchemaTables() {
   const {
-    data: warehouse,
-    isLoading: isWarehouseLoading,
-    isError: warehouseError,
-  } = useWarehouse();
-  const {
     data: syncTablesData,
-    isLoading: isTablesLoading,
-    error: tablesError,
-  } = useSWR(warehouse ? '/api/warehouse/sync_tables?fresh=1' : null, apiGet, {
-    dedupingInterval: 30000,
-    revalidateOnFocus: true,
-    revalidateOnReconnect: true,
-    revalidateOnMount: true,
-  });
+    isLoading,
+    error,
+  } = useSWR<WarehouseTable[], Error & { status?: number }>(
+    '/api/warehouse/sync_tables?fresh=1',
+    apiGet,
+    {
+      dedupingInterval: 30000,
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      revalidateOnMount: true,
+    }
+  );
 
   // Transform sync_tables API response to match existing format exactly
   const allTables = React.useMemo(() => {
@@ -198,22 +209,25 @@ export function useAllSchemaTables() {
       return [];
     }
 
-    return syncTablesData.map((item: any) => ({
+    return syncTablesData.map((item) => ({
       schema_name: item.schema,
       table_name: item.name,
       full_name: `${item.schema}.${item.name}`, // Format: "schema.table"
     }));
   }, [syncTablesData]);
 
+  const noWarehouse = error?.status === NO_WAREHOUSE_STATUS;
+
   return {
     data: allTables,
-    isLoading: isWarehouseLoading || isTablesLoading,
-    error: warehouseError || tablesError,
-    noWarehouse: !isWarehouseLoading && !warehouseError && !warehouse,
+    isLoading,
+    error: noWarehouse ? undefined : error,
+    noWarehouse,
   };
 }
 
 export function useColumns(schema: string | null, table: string | null) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- callers read different column shapes (TableColumn variants, recommended_filter_type); needs a shared type first
   return useSWR<any[]>(
     schema && table ? `/api/warehouse/table_columns/${schema}/${table}` : null,
     apiGet
@@ -278,7 +292,7 @@ export interface GeoJSONDetail {
   id: number;
   name: string;
   display_name: string;
-  geojson_data: any;
+  geojson_data: unknown;
   properties_key: string;
 }
 
@@ -399,13 +413,24 @@ export interface MapDataOverlayRawPayload {
   // Legacy fields, used when `metric` isn't provided (charts saved before the metrics array existed).
   value_column?: string;
   aggregate_function?: string;
-  filters?: Record<string, any>;
-  dashboard_filters?: Record<string, any>;
+  filters?: Record<string, unknown>;
+  // Chart builder's Data Filters; sent to the backend as extra_config.filters.
+  chart_filters?: ChartFilter[];
+  dashboard_filters?: Record<string, unknown>;
   extra_config?: {
-    filters?: any[];
-    pagination?: any;
-    sort?: any[];
+    filters?: ChartFilter[];
+    pagination?: Record<string, unknown>;
+    sort?: Record<string, unknown>[];
   };
+}
+
+// The backend only reads chart filters from extra_config.filters, so carry chart_filters there.
+function buildMapOverlayExtraConfig(payload: MapDataOverlayRawPayload) {
+  const extraConfig = payload.extra_config || {};
+  if (extraConfig.filters || !payload.chart_filters?.length) {
+    return extraConfig;
+  }
+  return { ...extraConfig, filters: payload.chart_filters };
 }
 
 // Builds the overlay payload for a Simple-mode metric (aggregation + column).
@@ -431,7 +456,7 @@ function buildSimpleMapOverlayPayload(payload: MapDataOverlayRawPayload, metric?
     ],
     filters: payload.filters || {},
     dashboard_filters: payload.dashboard_filters || {},
-    extra_config: payload.extra_config || {},
+    extra_config: buildMapOverlayExtraConfig(payload),
   };
 }
 
@@ -449,7 +474,7 @@ function buildCalculatedMapOverlayPayload(payload: MapDataOverlayRawPayload, met
     ],
     filters: payload.filters || {},
     dashboard_filters: payload.dashboard_filters || {},
-    extra_config: payload.extra_config || {},
+    extra_config: buildMapOverlayExtraConfig(payload),
   };
 }
 
@@ -475,9 +500,12 @@ export function transformMapDataOverlayPayload(payload: MapDataOverlayRawPayload
 export function useMapDataOverlay(
   payload: MapDataOverlayRawPayload | null,
   snapshotId?: number | null,
-  chartId?: number | null
+  chartId?: number | null,
+  dashboardId?: number | null // live dashboard only; a public dashboard shows all rows
 ) {
   const transformedPayload = transformMapDataOverlayPayload(payload);
+  const dashboardQuery =
+    dashboardId && chartId && !snapshotId ? `?dashboard_id=${dashboardId}&chart_id=${chartId}` : '';
 
   // Create a simple, stable key similar to regular charts for better filter change detection
   // Use a hash-based approach like regular charts do with query parameters
@@ -494,7 +522,7 @@ export function useMapDataOverlay(
     : '/api/charts/map-data-overlay/';
 
   const swrKey = transformedPayload
-    ? `${baseUrl}?payload=${encodeURIComponent(JSON.stringify(transformedPayload))}&filters=${encodeURIComponent(filterHash)}`
+    ? `${baseUrl}?payload=${encodeURIComponent(JSON.stringify(transformedPayload))}&filters=${encodeURIComponent(filterHash)}&dashboard_id=${dashboardId ?? ''}`
     : null;
 
   return useSWR(
@@ -515,7 +543,7 @@ export function useMapDataOverlay(
         return apiPost(`${path}${qs}`, {});
       }
 
-      return apiPost(path, payload);
+      return apiPost(`${path}${dashboardQuery}`, payload);
     },
     {
       revalidateOnFocus: false,

@@ -40,6 +40,7 @@ from ddpui.services.dashboard_service import DashboardService
 from ddpui.core.kpi.kpi_service import KPIService, compute_rag_status
 from ddpui.core.metric.metric_service import MetricService
 from ddpui.api.charts_api import generate_chart_data_and_config
+from ddpui.core.rls.row_scope import UNRESTRICTED, RowScope
 
 from .exceptions import (
     SnapshotNotFoundError,
@@ -132,7 +133,9 @@ class ReportService:
                 if org_warehouse:
                     kpi_resp = KPIService.kpi_to_response(kpi)
                     try:
-                        periods = KPIService._compute_trend(kpi_resp, org_warehouse)
+                        periods = KPIService._compute_trend(
+                            kpi_resp, org_warehouse, scope=UNRESTRICTED
+                        )
                         if periods:
                             current_value = periods[-1]["value"]
                     except Exception as e:
@@ -398,6 +401,8 @@ class ReportService:
         chart_id: int,
         org: Org,
         dashboard_filters: Optional[Dict[str, Any]] = None,
+        *,
+        scope: RowScope,
     ) -> Dict[str, Any]:
         """Get chart data for a specific chart in a report snapshot."""
         snapshot = ReportService.get_snapshot(snapshot_id, org)
@@ -411,7 +416,9 @@ class ReportService:
         )
 
         # Generate chart data using same function as dashboards
-        return generate_chart_data_and_config(payload, org_warehouse, chart_id=chart_id)
+        return generate_chart_data_and_config(
+            payload, org_warehouse, chart_id=chart_id, scope=scope
+        )
 
     @staticmethod
     def get_report_kpi_data(
@@ -419,6 +426,8 @@ class ReportService:
         kpi_id: int,
         org: Org,
         dashboard_filters: Optional[Dict[str, Any]] = None,
+        *,
+        scope: RowScope,
     ) -> Dict[str, Any]:
         """Get KPI data from a frozen snapshot config.
 
@@ -511,7 +520,11 @@ class ReportService:
             )
 
         return KPIService.compute_kpi_data(
-            kpi_response, org, date_filter=date_filter, dashboard_filters=resolved_dashboard_filters
+            kpi_response,
+            org,
+            date_filter=date_filter,
+            dashboard_filters=resolved_dashboard_filters,
+            scope=scope,
         )
 
     @staticmethod
@@ -520,6 +533,8 @@ class ReportService:
         chart_id: int,
         org: Org,
         dashboard_filters: Optional[Dict[str, Any]] = None,
+        *,
+        scope: RowScope,
     ) -> Dict[str, Any]:
         """Get map data overlay for a map chart in a report snapshot.
 
@@ -562,7 +577,11 @@ class ReportService:
         )
 
         return charts_service.execute_map_data_overlay(
-            map_payload, org_warehouse, warehouse_client, resolved_dashboard_filters
+            map_payload,
+            org_warehouse,
+            warehouse_client,
+            resolved_dashboard_filters,
+            scope=scope,
         )
 
     @staticmethod
@@ -573,6 +592,8 @@ class ReportService:
         page: int,
         limit: int,
         dashboard_filters: Optional[Dict[str, Any]] = None,
+        *,
+        scope: RowScope,
     ) -> Dict[str, Any]:
         """Get paginated table data preview for a table chart in a report snapshot."""
         snapshot = ReportService.get_snapshot(snapshot_id, org)
@@ -584,7 +605,9 @@ class ReportService:
         payload = ReportService._build_report_chart_data_payload(
             snapshot, chart_id, org_warehouse, dashboard_filters, "table"
         )
-        return charts_service.get_chart_data_table_preview(org_warehouse, payload, page, limit)
+        return charts_service.get_chart_data_table_preview(
+            org_warehouse, payload, page, limit, scope=scope
+        )
 
     @staticmethod
     def get_report_table_total_rows(
@@ -592,6 +615,8 @@ class ReportService:
         chart_id: int,
         org: Org,
         dashboard_filters: Optional[Dict[str, Any]] = None,
+        *,
+        scope: RowScope,
     ) -> int:
         """Get total row count for a table chart in a report snapshot."""
         snapshot = ReportService.get_snapshot(snapshot_id, org)
@@ -603,7 +628,7 @@ class ReportService:
         payload = ReportService._build_report_chart_data_payload(
             snapshot, chart_id, org_warehouse, dashboard_filters, "table"
         )
-        return charts_service.get_chart_data_total_rows(org_warehouse, payload)
+        return charts_service.get_chart_data_total_rows(org_warehouse, payload, scope=scope)
 
     # =========================================================================
     # Snapshot CRUD
@@ -814,6 +839,11 @@ class ReportService:
         # regardless of whether a dashboard filter matched.
         frozen_charts = copy.deepcopy(snapshot.frozen_chart_configs or {})
         ReportService._inject_period_into_chart_configs(frozen_charts, snapshot)
+        # frozen KPI values cover every row; viewers get theirs from the KPI data route
+        for config in frozen_charts.values():
+            if config.get("component_type") == "kpi":
+                config.pop("periods", None)
+                config.pop("rag_status", None)
 
         dashboard_data = {
             **frozen_copy,

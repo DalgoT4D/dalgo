@@ -11,6 +11,7 @@ from ddpui.core.datainsights.insights.insight_interface import (
     ColInsight,
     TranslateColDataType,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.utils.helpers import hash_dict
 
 
@@ -95,7 +96,7 @@ class DistributionChart(ColInsight):
 
         query = (
             query.add_column(func.count().label("frequency"))
-            .fetch_from(self.db_table, self.db_schema)
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .where_clause(datetime_col.isnot(None))
             .group_cols_by(*groupby_cols)
             .order_cols_by(orderby_cols)

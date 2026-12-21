@@ -29,6 +29,8 @@ class OrgPreferences(models.Model):
     )
     allow_public_sharing = models.BooleanField(default=True)
     auto_accept_non_breaking_schema_changes = models.BooleanField(default=False)
+    # Members are filtered by the live access list only while this is on
+    row_access_enabled = models.BooleanField(default=False)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(default=timezone.now)
 
@@ -52,4 +54,5 @@ class OrgPreferences(models.Model):
             "auto_accept_non_breaking_schema_changes": bool(
                 self.auto_accept_non_breaking_schema_changes
             ),
+            "row_access_enabled": bool(self.row_access_enabled),
         }

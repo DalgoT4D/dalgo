@@ -12,6 +12,7 @@ from ddpui.models.org import OrgWarehouse
 from ddpui.models.metric import Metric
 from ddpui.models.visualization import Chart
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.utils.warehouse.client.warehouse_factory import WarehouseFactory
 from ddpui.utils.warehouse.client.warehouse_interface import Warehouse
 from ddpui.utils.custom_logger import CustomLogger
@@ -505,7 +506,7 @@ def build_pivot_table_query(
 
 
 def build_chart_query(
-    payload: ChartDataPayload, org_warehouse: OrgWarehouse = None
+    payload: ChartDataPayload, org_warehouse: OrgWarehouse = None, *, scope: RowScope
 ) -> AggQueryBuilder:
     """Build query using unified AggQueryBuilder for both raw and aggregated queries"""
 
@@ -516,7 +517,7 @@ def build_chart_query(
     if limit is not None:
         # Step 1: Create inner query that selects all columns with LIMIT/OFFSET
         inner_query_builder = AggQueryBuilder()
-        inner_query_builder.fetch_from(payload.table_name, payload.schema_name)
+        inner_query_builder.fetch_from(payload.table_name, payload.schema_name, scope)
 
         # Add all columns from the table (SELECT * equivalent)
         inner_query_builder.add_column(text("*"))
@@ -534,7 +535,7 @@ def build_chart_query(
     else:
         # No pagination, use original table directly
         query_builder = AggQueryBuilder()
-        query_builder.fetch_from(payload.table_name, payload.schema_name)
+        query_builder.fetch_from(payload.table_name, payload.schema_name, scope)
 
         # Pivot table charts have their own query builder with ROLLUP support
         if payload.chart_type == "pivot_table":
@@ -1608,6 +1609,8 @@ def get_chart_data_table_preview(
     payload: ChartDataPayload,
     page: int = 0,
     limit: int = 100,
+    *,
+    scope: RowScope,
 ) -> Dict[str, Any]:
     """Get paginated table preview with column information
 
@@ -1616,7 +1619,7 @@ def get_chart_data_table_preview(
     warehouse = get_warehouse_client(org_warehouse)
 
     # Use the same query builder as chart data
-    query_builder = build_chart_query(payload, org_warehouse)
+    query_builder = build_chart_query(payload, org_warehouse, scope=scope)
 
     # Build column mapping - use normalized dimensions
     column_mapping = []
@@ -1752,12 +1755,14 @@ def get_chart_data_table_preview(
 def get_chart_data_total_rows(
     org_warehouse: OrgWarehouse,
     payload: ChartDataPayload,
+    *,
+    scope: RowScope,
 ) -> int:
     """Get total number of rows for the chart data query"""
     warehouse = get_warehouse_client(org_warehouse)
 
     # Use the same query builder as chart data
-    query_builder = build_chart_query(payload, org_warehouse)
+    query_builder = build_chart_query(payload, org_warehouse, scope=scope)
 
     # Build the original query as subquery and wrap with COUNT(*)
     original_subquery = query_builder.build()
@@ -1774,6 +1779,8 @@ def execute_map_data_overlay(
     org_warehouse: OrgWarehouse,
     warehouse_client: Warehouse,
     resolved_dashboard_filters: Optional[List[Dict[str, Any]]] = None,
+    *,
+    scope: RowScope,
 ) -> Dict[str, Any]:
     """Run a map data overlay query and return [{name, value}] rows.
 
@@ -1795,7 +1802,7 @@ def execute_map_data_overlay(
         dashboard_filters=resolved_dashboard_filters,
     )
 
-    query_builder = build_chart_query(chart_payload, org_warehouse)
+    query_builder = build_chart_query(chart_payload, org_warehouse, scope=scope)
 
     if map_payload.filters:
         for filter_column, filter_value in map_payload.filters.items():

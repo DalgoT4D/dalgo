@@ -19,7 +19,9 @@ from ddpui.models.org import Org
 from ddpui.models.org_plans import OrgPlans
 from ddpui.models.org_user import OrgUser
 from ddpui.models.role_based_access import Role
-from ddpui.api.org_preferences_api import initiate_upgrade_dalgo_plan
+from ddpui.api.org_preferences_api import initiate_upgrade_dalgo_plan, update_row_access
+from ddpui.models.org_preferences import OrgPreferences
+from ddpui.schemas.org_preferences_schema import UpdateRowAccessSchema
 from ddpui.tests.api_tests.test_user_org_api import mock_request, seed_db
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "ddpui.settings")
@@ -168,3 +170,10 @@ def test_upgrade_leaves_flag_false_when_every_recipient_fails(
 
     org_plan.refresh_from_db()
     assert org_plan.upgrade_requested is False
+
+
+def test_admin_turns_row_access_on(orguser):  # pylint: disable=redefined-outer-name
+    response = update_row_access(mock_request(orguser), UpdateRowAccessSchema(enabled=True))
+
+    assert response["res"]["row_access_enabled"] is True
+    assert OrgPreferences.objects.get(org=orguser.org).row_access_enabled is True

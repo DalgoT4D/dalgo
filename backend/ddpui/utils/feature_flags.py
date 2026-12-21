@@ -12,6 +12,7 @@ FEATURE_FLAGS = {
     "DATA_STATISTICS": "Enable detailed data statistics in explore",
     "REPORTS": "Enable reports feature",
     "CHAT_WITH_DATA": "Chat with Data - ask questions about warehouse data in natural language",
+    "ROW_ACCESS": "Row access - Members see only the rows the org's access list allows",
 }
 
 

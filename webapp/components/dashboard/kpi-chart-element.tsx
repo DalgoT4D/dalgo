@@ -20,6 +20,7 @@ interface KPIChartElementProps {
   publicToken?: string;
   isPublicMode?: boolean;
   isReportMode?: boolean;
+  dashboardId?: number; // live dashboard only; a public dashboard shows all rows
   commentStates?: CommentStates;
   onCommentStateChange?: () => void;
   autoOpenCommentChartId?: string;
@@ -35,6 +36,7 @@ export function KPIChartElement({
   publicToken,
   isPublicMode,
   isReportMode,
+  dashboardId,
   commentStates,
   onCommentStateChange,
   autoOpenCommentChartId,
@@ -46,6 +48,7 @@ export function KPIChartElement({
     publicToken,
     isPublicMode,
     isReportMode,
+    dashboardId,
   });
 
   const ragStatus = chartData?.rag_status as RAGStatus | null;

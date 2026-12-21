@@ -21,6 +21,7 @@ from ddpui.auth import has_permission, has_access
 from ddpui.models.resource_share import AccessLevel, AccessRequest, ResourceShare, ResourceType
 from ddpui.core.access import access_control
 from ddpui.core.access.ownership import is_creator_or_admin
+from ddpui.core.rls import row_scope
 from ddpui.utils.constants import MAX_IMAGE_UPLOAD_SIZE_BYTES
 from ddpui.utils.custom_logger import CustomLogger
 from ddpui.services.dashboard_service import (
@@ -558,6 +559,7 @@ def get_filter_options(
         column=column_name,
         org_warehouse=org_warehouse,
         limit=limit,
+        scope=row_scope.for_request(request),
     )
 
     return FilterOptionsResponse(options=options, total_count=len(options))

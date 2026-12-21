@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from sqlalchemy.sql.expression import (
     table,
     TableClause,
@@ -40,7 +41,7 @@ def test_fetch_from():
     query_builder = AggQueryBuilder()
     db_table = "test_table"
     db_schema = "test_schema"
-    assert isinstance(query_builder.fetch_from(db_table, db_schema), AggQueryBuilder)
+    assert isinstance(query_builder.fetch_from(db_table, db_schema, UNRESTRICTED), AggQueryBuilder)
     assert query_builder.select_from.name == db_table
     assert query_builder.select_from.schema == db_schema
 

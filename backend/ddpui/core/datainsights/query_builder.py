@@ -1,3 +1,5 @@
+from typing import Optional
+
 from sqlalchemy.sql.functions import Function
 from sqlalchemy import func
 from sqlalchemy.sql.expression import (
@@ -10,6 +12,9 @@ from sqlalchemy.sql.expression import (
     asc,
     desc,
 )
+
+from ddpui.core.rls import row_filter
+from ddpui.core.rls.row_scope import RowScope
 
 
 class AggQueryBuilder:
@@ -28,6 +33,8 @@ class AggQueryBuilder:
         self.offset_records: int = 0
         self.where_clauses: list = []
         self.having_clauses: list = []
+        self.row_scope: Optional[RowScope] = None
+        self.scoped_table: Optional[tuple[str, str]] = None
 
     def add_column(self, agg_col: Function | ColumnClause):
         """Push a column to select"""
@@ -68,8 +75,11 @@ class AggQueryBuilder:
         self.column_clauses.append(agg_column)
         return self
 
-    def fetch_from(self, db_table: str, db_schema: str):
+    def fetch_from(self, db_table: str, db_schema: str, scope: RowScope):
+        """scope is required so no query forgets row access; pass UNRESTRICTED for no filter."""
         self.select_from = table(db_table, schema=db_schema)
+        self.row_scope = scope
+        self.scoped_table = (db_schema, db_table)
         return self
 
     def fetch_from_subquery(self, subquery: Select):
@@ -156,6 +166,12 @@ class AggQueryBuilder:
             for where_clause in self.where_clauses:
                 stmt = stmt.where(where_clause)
 
+        # added at build time so a rebuild reads the table's current columns
+        if self.row_scope is not None:
+            row_condition = row_filter.condition_for(self.row_scope, *self.scoped_table)
+            if row_condition is not None:
+                stmt = stmt.where(row_condition)
+
         all_group_by = list(self.group_by_clauses) + list(self.rollup_clauses)
         if len(all_group_by) > 0:
             stmt = stmt.group_by(*all_group_by)
@@ -189,5 +205,7 @@ class AggQueryBuilder:
         self.offset_records: int = 0
         self.where_clauses: list = []
         self.having_clauses: list = []
+        self.row_scope: Optional[RowScope] = None
+        self.scoped_table: Optional[tuple[str, str]] = None
 
         return self

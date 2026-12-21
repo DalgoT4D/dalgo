@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { RequestAccessDialog } from '@/components/access/request-access-dialog';
+import { ROLES, useRbac } from '@/lib/rbac';
 
 interface RequestEditPillProps {
   rtype: string;
@@ -20,8 +21,10 @@ interface RequestEditPillProps {
 export function RequestEditPill({ rtype, resourceId, resourceAccessLevel }: RequestEditPillProps) {
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState(false);
+  const { hasRole } = useRbac();
 
-  if (resourceAccessLevel !== 'view') return null;
+  // Members are view-only, so they can't ask for Edit
+  if (resourceAccessLevel !== 'view' || hasRole(ROLES.MEMBER)) return null;
 
   return (
     <>

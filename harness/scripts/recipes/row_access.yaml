@@ -1,0 +1,67 @@
+feature: row_access
+output_dir: settings
+nuances: |
+  - Route is /settings/access; the RLS tab is data-testid="tab-row-access".
+  - The tab shows only with the ROW_ACCESS feature flag on and for Admins (can_manage_row_access).
+  - The org needs row access switched on and a saved access sheet, so the Summary,
+    Needs attention and Member list are on the page.
+  - Use a test org with made-up people and values: these images are published in the docs.
+  - The login may belong to several orgs, so the first flow switches to the test org
+    ("Trial Template") from the avatar menu; the app saves the choice and reloads.
+
+flows:
+  - name: switch_org
+    steps:
+      - navigate: /impact
+      - click:
+          css: "button[aria-haspopup='menu']"
+          first: true
+      - wait: 800
+      - click:
+          role: menuitem
+          name: Trial Template
+      - wait: 5000
+
+  - name: rls_switch
+    steps:
+      - navigate: /settings/access
+      - wait: 1500
+      - click:
+          css: "[data-testid='tab-row-access']"
+      - wait: 1500
+      - hide_emails: true
+      - snap: rls_switch.png
+        label: RLS tab — Enable Row Level Security switch and the saved file
+
+  - name: rls_review
+    optional: true
+    steps:
+      - navigate: /settings/access
+      - wait: 1500
+      - click:
+          css: "[data-testid='tab-row-access']"
+      - wait: 2000
+      - click:
+          css: "[data-testid='access-list-attention-toggle']"
+      - wait: 800
+      - scroll_to: "[data-testid^='access-list-summary-']"
+      - hide_emails: true
+      - snap: rls_review.png
+        label: RLS tab — Summary tiles and Needs attention
+
+  - name: rls_member_list
+    optional: true
+    steps:
+      - navigate: /settings/access
+      - wait: 1500
+      - click:
+          css: "[data-testid='tab-row-access']"
+      - wait: 2500
+      - click:
+          css: "[data-testid^='member-toggle-']"
+          first: true
+      - wait: 1000
+      - scroll_to: "[data-testid='row-access-member-list']"
+      - hide_emails: true
+      - snap: rls_member_list.png
+        label: RLS tab — Member list with one person opened

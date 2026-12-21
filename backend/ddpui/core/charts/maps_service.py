@@ -6,6 +6,7 @@ from ddpui.models.org import OrgWarehouse
 from ddpui.models.georegion import GeoRegion
 from ddpui.models.geojson import GeoJSON
 from ddpui.core.charts import charts_service
+from ddpui.core.rls.row_scope import RowScope
 from ddpui.schemas.chart_schemas import ChartDataPayload, ChartMetric
 from ddpui.utils.custom_logger import CustomLogger
 
@@ -84,7 +85,11 @@ def get_child_regions(parent_region_id: int) -> List[Dict]:
 
 
 def build_map_query(
-    payload: ChartDataPayload, drill_down_filters: List[Dict] = None, org_warehouse=None
+    payload: ChartDataPayload,
+    drill_down_filters: List[Dict] = None,
+    org_warehouse=None,
+    *,
+    scope: RowScope,
 ):
     """Build query for map data with optional drill-down filters"""
     # Maps always use aggregated data grouped by geographic column
@@ -99,7 +104,7 @@ def build_map_query(
     )
 
     # Build base query using the same service as regular charts (includes filtering, pagination, sorting)
-    query = charts_service.build_chart_query(map_payload, org_warehouse)
+    query = charts_service.build_chart_query(map_payload, org_warehouse, scope=scope)
 
     # Add drill-down WHERE filters if provided
     if drill_down_filters:
@@ -125,6 +130,8 @@ def build_drill_down_query_for_layer(
     layer_config: Dict,
     parent_selections: List[Dict] = None,
     org_warehouse=None,
+    *,
+    scope: RowScope,
 ):
     """Build query for a specific layer in drill-down hierarchy"""
 
@@ -151,7 +158,7 @@ def build_drill_down_query_for_layer(
         extra_config=payload.extra_config,  # Pass through filters, pagination, sorting, and other config
     )
 
-    return build_map_query(layer_payload, drill_down_filters, org_warehouse)
+    return build_map_query(layer_payload, drill_down_filters, org_warehouse, scope=scope)
 
 
 def transform_data_for_map(
@@ -207,7 +214,7 @@ def transform_data_for_map(
 
     for row in results:
         region_name = row.get(geographic_column)
-        value = row.get(agg_col_name, 0)
+        value = row.get(agg_col_name)
         if region_name:
             normalized_key = normalize_region_name(region_name)
             data_lookup_normalized[normalized_key] = value
@@ -228,15 +235,15 @@ def transform_data_for_map(
         # Normalize the GeoJSON region name for matching
         normalized_geojson_name = normalize_region_name(geojson_region_name)
 
-        # Look up value using normalized key
-        value = data_lookup_normalized.get(normalized_geojson_name, 0)
+        # None = region has no rows (drawn as "no data"); 0 = a real zero value
+        value = data_lookup_normalized.get(normalized_geojson_name)
 
         # Debug every region
         logger.info(
             f"Processing: '{geojson_region_name}' → normalized: '{normalized_geojson_name}' → value: {value}"
         )
 
-        if value > 0:
+        if value is not None:
             matched_count += 1
 
         # Use the original GeoJSON name for ECharts compatibility
@@ -244,7 +251,7 @@ def transform_data_for_map(
 
     logger.info(f"Matched {matched_count} out of {len(map_data)} regions")
 
-    values = [item["value"] for item in map_data if item["value"] > 0]
+    values = [item["value"] for item in map_data if item["value"] is not None]
     min_value = min(values) if values else 0
     max_value = max(values) if values else 100
 

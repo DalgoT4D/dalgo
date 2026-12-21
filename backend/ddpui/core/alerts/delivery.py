@@ -20,7 +20,7 @@ Delivery dict shape (matches AlertLog.deliveries entries):
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Iterable
+from typing import Iterable, Optional
 
 import requests
 
@@ -66,21 +66,32 @@ def deliver_slack(*, webhook_url: str, body: str) -> dict:
         }
 
 
-def deliver_all(alert: Alert, *, subject: str, body: str) -> list[dict]:
+def deliver_all(
+    alert: Alert,
+    *,
+    subject: str,
+    body: str,
+    recipients: Optional[list] = None,
+    with_slack: bool = True,
+) -> list[dict]:
     """Run the full delivery loop for a fired alert.
 
     Looks at ``alert.delivery_channels`` and ``alert.recipients`` to decide what
     to send. Returns the list of delivery dicts in the order they were
     attempted (email recipients in stored order, then Slack if enabled).
+    ``recipients`` narrows the email to one row access group; ``with_slack``
+    is False for groups whose value isn't the all-rows one.
     """
     deliveries: list[dict] = []
     channels = alert.delivery_channels or []
 
     if "email" in channels:
-        deliveries.extend(notify_alert_recipients(alert, subject=subject, body=body))
+        deliveries.extend(
+            notify_alert_recipients(alert, subject=subject, body=body, recipients=recipients)
+        )
 
     # Slack keeps the raw user body — no HTML shell on webhook posts.
-    if "slack" in channels and alert.slack_webhook_url:
+    if with_slack and "slack" in channels and alert.slack_webhook_url:
         deliveries.append(deliver_slack(webhook_url=alert.slack_webhook_url, body=body))
 
     return deliveries

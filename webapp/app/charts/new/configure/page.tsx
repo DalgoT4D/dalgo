@@ -41,6 +41,10 @@ import { generateAutoPrefilledConfig } from '@/lib/chartAutoPrefill';
 import { deepEqual } from '@/lib/form-utils';
 import { resolveDrillDownGeoJSON } from '@/lib/map-drilldown-utils';
 import {
+  useAutoDrillSingleRegion,
+  isAutoDrillEnabled,
+} from '@/components/charts/map/useAutoDrillSingleRegion';
+import {
   getApiCustomizations,
   mergeTableColumnFormatting,
   resolveTableColumnOrder,
@@ -709,7 +713,9 @@ function ConfigureChartPageContent() {
         !formData.dataOverlayPayload ||
         formData.geojsonPreviewPayload.geojsonId !== formData.selected_geojson_id ||
         formData.dataOverlayPayload.geographic_column !== formData.geographic_column ||
-        JSON.stringify(formData.dataOverlayPayload.metric || {}) !== JSON.stringify(metric || {});
+        JSON.stringify(formData.dataOverlayPayload.metric || {}) !== JSON.stringify(metric || {}) ||
+        JSON.stringify(formData.dataOverlayPayload.chart_filters || []) !==
+          JSON.stringify(formData.filters || []);
 
       if (needsUpdate) {
         const geojsonPayload = {
@@ -918,6 +924,20 @@ function ConfigureChartPageContent() {
       drillDownPath,
     ]
   );
+
+  // Preview opens at district level when only one state has data (if enabled)
+  const autoDrillInto = useCallback(
+    (regionName: string) => handleMapRegionClick(regionName, null),
+    [handleMapRegionClick]
+  );
+  useAutoDrillSingleRegion({
+    enabled: formData.chart_type === 'map' && isAutoDrillEnabled(formData.geographic_hierarchy),
+    isAtBaseLevel: drillDownPath.length === 0,
+    canDrill: Boolean(states?.length),
+    mapRows: mapDataOverlay?.data,
+    payloadKey: JSON.stringify(dataOverlayPayload),
+    drillInto: autoDrillInto,
+  });
 
   const isFormValid = () => {
     if (!formData.title || !formData.chart_type || !formData.schema_name || !formData.table_name) {

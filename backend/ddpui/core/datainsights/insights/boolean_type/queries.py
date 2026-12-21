@@ -9,6 +9,7 @@ from ddpui.core.datainsights.insights.insight_interface import (
     ColInsight,
     TranslateColDataType,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.utils.helpers import hash_dict
 
 
@@ -55,7 +56,7 @@ class DataStats(ColInsight):
         )
 
         return (
-            query.fetch_from(self.db_table, self.db_schema)
+            query.fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .where_clause(bool_col.isnot(None))
             .build()
         )

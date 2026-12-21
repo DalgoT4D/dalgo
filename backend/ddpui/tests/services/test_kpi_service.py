@@ -24,6 +24,7 @@ from ddpui.core.kpi.kpi_service import (
     KPIPermissionError,
     compute_rag_status,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.tests.api_tests.test_user_org_api import seed_db
 
 pytestmark = pytest.mark.django_db
@@ -440,7 +441,7 @@ class TestKPICRUD:
 
 class TestKPISummary:
     def test_summary_no_warehouse(self, org, sample_kpi, seed_db):
-        results = KPIService.get_kpi_summary(org)
+        results = KPIService.get_kpi_summary(org, scope=UNRESTRICTED)
         assert len(results) >= 1
         item = next(r for r in results if r["id"] == sample_kpi.id)
         assert item["current_value"] is None
@@ -456,7 +457,7 @@ class TestKPISummary:
         ]
         OrgWarehouse.objects.create(org=org, wtype="postgres", credentials={})
 
-        results = KPIService.get_kpi_summary(org)
+        results = KPIService.get_kpi_summary(org, scope=UNRESTRICTED)
         item = next(r for r in results if r["id"] == sample_kpi.id)
         assert item["current_value"] == 900.0
         assert item["rag_status"] == "amber"  # 900/1000 = 90%
@@ -471,13 +472,13 @@ class TestKPISummary:
 
 class TestKPIData:
     def test_data_no_warehouse(self, org, sample_kpi, seed_db):
-        result = KPIService.get_kpi_data(sample_kpi.id, org)
+        result = KPIService.get_kpi_data(sample_kpi.id, org, scope=UNRESTRICTED)
         assert result["data"] == {}
         assert result["echarts_config"] == {}
 
     def test_data_not_found(self, org, seed_db):
         with pytest.raises(KPINotFoundError):
-            KPIService.get_kpi_data(99999, org)
+            KPIService.get_kpi_data(99999, org, scope=UNRESTRICTED)
 
     @patch("ddpui.core.kpi.kpi_service.KPIService._compute_trend")
     def test_data_current_value_from_trend(self, mock_trend, orguser, org, sample_kpi, seed_db):
@@ -488,7 +489,7 @@ class TestKPIData:
         ]
         OrgWarehouse.objects.create(org=org, wtype="postgres", credentials={})
 
-        result = KPIService.get_kpi_data(sample_kpi.id, org)
+        result = KPIService.get_kpi_data(sample_kpi.id, org, scope=UNRESTRICTED)
         assert result["data"]["current_value"] == 800.0
         assert result["data"]["rag_status"] == "amber"
         assert result["data"]["target_value"] == 1000.0
@@ -504,7 +505,7 @@ class TestKPIData:
         mock_trend.return_value = []
         OrgWarehouse.objects.create(org=org, wtype="postgres", credentials={})
 
-        result = KPIService.get_kpi_data(sample_kpi.id, org)
+        result = KPIService.get_kpi_data(sample_kpi.id, org, scope=UNRESTRICTED)
         assert result["data"]["current_value"] is None
         assert result["data"]["data_last_date"] is None
         assert result["data"]["periods"] == []
@@ -518,7 +519,7 @@ class TestKPIData:
         mock_trend.return_value = [{"period": "Mar 2026", "value": 1200.0}]
         OrgWarehouse.objects.create(org=org, wtype="postgres", credentials={})
 
-        result = KPIService.get_kpi_data(sample_kpi.id, org)
+        result = KPIService.get_kpi_data(sample_kpi.id, org, scope=UNRESTRICTED)
         assert result["data"]["current_value"] == 1200.0
         assert result["data"]["rag_status"] == "green"
 
@@ -530,7 +531,7 @@ class TestKPIData:
         mock_trend.return_value = [{"period": "Mar 2026", "value": 500.0}]
         OrgWarehouse.objects.create(org=org, wtype="postgres", credentials={})
 
-        result = KPIService.get_kpi_data(sample_kpi.id, org)
+        result = KPIService.get_kpi_data(sample_kpi.id, org, scope=UNRESTRICTED)
         assert result["data"]["current_value"] == 500.0
         assert result["data"]["rag_status"] == "red"
 

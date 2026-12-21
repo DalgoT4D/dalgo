@@ -274,6 +274,7 @@ interface DashboardNativeViewProps {
   autoOpenCommentChartId?: string; // Chart ID whose comment popover should auto-open (from email deep-link)
   onFiltersChange?: (filters: AppliedFilters) => void; // Notifies the parent whenever selectedFilters changes (e.g. so it can be included in a PDF export request)
   canModerateComments?: boolean; // Caller has Edit access on the parent report — enables moderator Delete on other users' comments
+  isRowAccessPreview?: boolean; // Row access preview tab — no links from charts to other pages, since those pages would drop the previewed person and show unfiltered data
 }
 
 export function DashboardNativeView({
@@ -297,6 +298,7 @@ export function DashboardNativeView({
   autoOpenCommentChartId,
   onFiltersChange,
   canModerateComments = false,
+  isRowAccessPreview = false,
 }: DashboardNativeViewProps) {
   const router = useRouter();
   const { initialOpen: initialShareModalOpen, clearParam: clearShareDeepLink } =
@@ -304,7 +306,10 @@ export function DashboardNativeView({
   const widgetNavigationSource = isReportMode
     ? WIDGET_NAVIGATION_SOURCES.REPORT
     : WIDGET_NAVIGATION_SOURCES.DASHBOARD;
-  const showWidgetNavigation = !isPublicMode && !isEmbedMode && !isPrintMode;
+  // the row access preview also turns this off: the chart pages it opens would lose the previewed person
+  const showWidgetNavigation = !isPublicMode && !isEmbedMode && !isPrintMode && !isRowAccessPreview;
+  // sent with each data request so a public dashboard shows all rows;public links don't need it
+  const liveDashboardId = !isPublicMode && !isReportMode ? dashboardId : undefined;
   const [selectedFilters, setSelectedFilters] = useState<AppliedFilters>(() => {
     // In report mode, dashboardData is pre-fetched so filters are available immediately.
     // Compute defaults synchronously to avoid a double-render cycle with empty filters.
@@ -565,7 +570,10 @@ export function DashboardNativeView({
     return () => {
       resizeObserver.disconnect();
     };
-  }, []);
+    // Rerun once loading ends: while the dashboard loads, the canvas isn't rendered yet, so the
+    // first run finds no element and the grid would stay at the window's width (e.g. the row
+    // access preview tab, which loads its own dashboard). Public pages pass data in, so they run once.
+  }, [isLoading, isError]);
 
   // Handle fullscreen toggle - use unified fullscreen system
   const handleToggleFullscreen = () => {
@@ -723,6 +731,7 @@ export function DashboardNativeView({
               className="h-full"
               isPublicMode={isPublicMode}
               publicToken={publicToken}
+              dashboardId={liveDashboardId}
               config={component.config}
               frozenChartConfig={
                 isReportMode && frozenChartConfigs
@@ -792,6 +801,7 @@ export function DashboardNativeView({
               publicToken={publicToken}
               isPublicMode={isPublicMode}
               isReportMode={isReportMode}
+              dashboardId={liveDashboardId}
               commentStates={isReportMode ? commentStates : undefined}
               onCommentStateChange={isReportMode ? onCommentStateChange : undefined}
               autoOpenCommentChartId={isReportMode ? autoOpenCommentChartId : undefined}
@@ -847,6 +857,8 @@ export function DashboardNativeView({
               onChange={handleFilterChange}
               isPublicMode={isPublicMode}
               publicToken={publicToken}
+              dashboardId={liveDashboardId}
+              reportSnapshotId={!isPublicMode && isReportMode ? snapshotId : undefined}
             />
           </div>
         );
@@ -1352,6 +1364,7 @@ export function DashboardNativeView({
           appliedFiltersCount={appliedFiltersCount}
           className="px-4 pb-2"
           isReportMode={isReportMode}
+          snapshotId={isReportMode ? snapshotId : undefined}
         />
       )}
       {/* Main Content Area */}
@@ -1371,6 +1384,7 @@ export function DashboardNativeView({
             publicToken={publicToken}
             initiallyCollapsed={showMinimalHeader || isPublicMode || isReportMode}
             isReportMode={isReportMode}
+            snapshotId={isReportMode ? snapshotId : undefined}
           />
         )}
 

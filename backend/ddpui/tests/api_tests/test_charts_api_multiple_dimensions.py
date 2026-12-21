@@ -27,6 +27,7 @@ from ddpui.api.charts_api import (
     get_chart_data_preview,
     generate_chart_data_and_config,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.schemas.chart_schemas import ChartDataPayload, ChartMetric
 from ddpui.tests.api_tests.test_user_org_api import seed_db, mock_request
 
@@ -381,7 +382,7 @@ class TestGenerateChartDataMultipleDimensions:
             metrics=[ChartMetric(aggregation="count", column=None, alias="Total Count")],
         )
 
-        result = generate_chart_data_and_config(payload, org_warehouse)
+        result = generate_chart_data_and_config(payload, org_warehouse, scope=UNRESTRICTED)
 
         assert result is not None
         assert "data" in result
@@ -426,7 +427,7 @@ class TestGenerateChartDataMultipleDimensions:
             ],
         )
 
-        result = generate_chart_data_and_config(payload, org_warehouse)
+        result = generate_chart_data_and_config(payload, org_warehouse, scope=UNRESTRICTED)
 
         assert result is not None
         assert "data" in result
@@ -461,7 +462,7 @@ class TestGenerateChartDataMultipleDimensions:
             metrics=None,
         )
 
-        result = generate_chart_data_and_config(payload, org_warehouse)
+        result = generate_chart_data_and_config(payload, org_warehouse, scope=UNRESTRICTED)
 
         assert result is not None
         assert "data" in result
@@ -724,7 +725,7 @@ class TestMultipleDimensionsMultipleMetrics:
             ],
         )
 
-        result = generate_chart_data_and_config(payload, org_warehouse)
+        result = generate_chart_data_and_config(payload, org_warehouse, scope=UNRESTRICTED)
 
         assert result is not None
         assert "data" in result

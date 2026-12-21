@@ -375,3 +375,14 @@ export async function updateAccessDefaults(payload: AccessDefaults) {
     throw error;
   }
 }
+
+export async function updateRowAccess(enabled: boolean) {
+  try {
+    await apiPut('/api/orgpreferences/row-access', { enabled });
+    toast.success(enabled ? 'Row level security turned on' : 'Row level security turned off');
+    return true;
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'Failed to update row level security');
+    throw error;
+  }
+}

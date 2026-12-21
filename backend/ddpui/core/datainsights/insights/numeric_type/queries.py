@@ -13,6 +13,7 @@ from ddpui.core.datainsights.insights.insight_interface import (
     ColInsight,
     TranslateColDataType,
 )
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.utils.helpers import hash_dict
 
 
@@ -48,7 +49,7 @@ class DataStats(ColInsight):
             .add_column(func.count().over().label("total_rows"))
             .add_column(func.row_number().over(order_by=numeric_col).label("row_number"))
             .where_clause(numeric_col.isnot(None))
-            .fetch_from(self.db_table, self.db_schema)
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .subquery(alias="median_subquery")
         )
 
@@ -57,7 +58,7 @@ class DataStats(ColInsight):
             .add_column(numeric_col)
             .add_column(func.count().label("count"))
             .where_clause(numeric_col.isnot(None))
-            .fetch_from(self.db_table, self.db_schema)
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .group_cols_by(numeric_col)
             .having_clause(func.count() > 1)
             .order_cols_by([("count", "desc"), (col.name, "desc")])
@@ -98,7 +99,7 @@ class DataStats(ColInsight):
         )
 
         return (
-            query.fetch_from(self.db_table, self.db_schema)
+            query.fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .where_clause(numeric_col.isnot(None))
             .build()
         )

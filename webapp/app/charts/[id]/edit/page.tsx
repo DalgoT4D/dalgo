@@ -46,6 +46,10 @@ import { AlertCircle } from 'lucide-react';
 
 import { deepEqual } from '@/lib/form-utils';
 import { resolveDrillDownGeoJSON } from '@/lib/map-drilldown-utils';
+import {
+  useAutoDrillSingleRegion,
+  isAutoDrillEnabled,
+} from '@/components/charts/map/useAutoDrillSingleRegion';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { trackEvent, trackFeatureView } from '@/lib/analytics';
 import {
@@ -803,7 +807,7 @@ function EditChartPageContent() {
           value_column: formData.aggregate_column,
           aggregate_function: formData.aggregate_function || (metric ? undefined : 'sum'),
           filters: filters,
-          chart_filters: [] as any[],
+          chart_filters: formData.filters || [],
           chart_id: chartId ? parseInt(String(chartId)) : undefined,
         }
       : null;
@@ -814,6 +818,7 @@ function EditChartPageContent() {
     formData.geographic_column,
     formData.aggregate_column,
     formData.aggregate_function,
+    formData.filters,
     formData.geographic_hierarchy,
     formData.district_column,
     drillDownPath,
@@ -932,6 +937,20 @@ function EditChartPageContent() {
       drillDownPath,
     ]
   );
+
+  // Preview opens at district level when only one state has data (if enabled)
+  const autoDrillInto = useCallback(
+    (regionName: string) => handleRegionClick(regionName, null),
+    [handleRegionClick]
+  );
+  useAutoDrillSingleRegion({
+    enabled: formData.chart_type === 'map' && isAutoDrillEnabled(formData.geographic_hierarchy),
+    isAtBaseLevel: drillDownPath.length === 0,
+    canDrill: Boolean(states?.length),
+    mapRows: mapDataOverlay?.data,
+    payloadKey: JSON.stringify(activeDataOverlayPayload),
+    drillInto: autoDrillInto,
+  });
 
   // Handle drill-up to a specific level (consistent with view mode)
   const handleDrillUp = useCallback((targetLevel: number) => {

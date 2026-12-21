@@ -48,7 +48,9 @@ class TestGeneratePdfDashboardFilters:
         mock_page = _make_mock_page()
         mock_sync_playwright.return_value = _make_mock_playwright_cm(mock_page)
 
-        result = PdfExportService.generate_pdf(1, "tok123", dashboard_filters={"1": "2025-01-15"})
+        result = PdfExportService.generate_pdf(
+            1, "tok123", dashboard_filters={"1": "2025-01-15"}, render_as=None
+        )
 
         assert result == b"%PDF-1.4 content"
         goto_url = mock_page.goto.call_args[0][0]
@@ -63,7 +65,7 @@ class TestGeneratePdfDashboardFilters:
         mock_page = _make_mock_page()
         mock_sync_playwright.return_value = _make_mock_playwright_cm(mock_page)
 
-        PdfExportService.generate_pdf(1, "tok123")
+        PdfExportService.generate_pdf(1, "tok123", render_as=None)
 
         goto_url = mock_page.goto.call_args[0][0]
         assert goto_url == "http://localhost:3001/share/report/tok123?print=true"
@@ -71,4 +73,4 @@ class TestGeneratePdfDashboardFilters:
     @override_settings(RENDER_SECRET=None)
     def test_missing_render_secret_raises(self):
         with pytest.raises(ValueError, match="RENDER_SECRET"):
-            PdfExportService.generate_pdf(1, "tok123")
+            PdfExportService.generate_pdf(1, "tok123", render_as=None)

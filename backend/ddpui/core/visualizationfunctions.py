@@ -6,6 +6,7 @@ from ddpui.utils import secretsmanager
 from ddpui.utils.warehouse.old_client.warehouse_factory import get_client
 from ddpui.utils.warehouse.client.warehouse_factory import WarehouseFactory
 from ddpui.core.datainsights.query_builder import AggQueryBuilder
+from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.utils.custom_logger import CustomLogger
 
 logger = CustomLogger("ddpui")
@@ -33,7 +34,7 @@ def generate_chart_data(
         builder = AggQueryBuilder()
         builder.add_column(column(xaxis_col))
         builder.add_column(column(yaxis_col))
-        builder.fetch_from(table_name, schema_name)
+        builder.fetch_from(table_name, schema_name, UNRESTRICTED)
         builder.offset_rows(offset)
         builder.limit_rows(limit)
         stmt = builder.build()
