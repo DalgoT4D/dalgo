@@ -12,9 +12,7 @@ from ddpui.core.rls.exceptions import (
     DraftExistsError,
     DraftNotCurrentError,
 )
-from ddpui.models.dashboard import Dashboard
 from ddpui.models.org import Org
-from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.org_user import Invitation, OrgUser
 from ddpui.models.rls import OrgRls, OrgRlsSheet
 from ddpui.models.role_based_access import Role
@@ -352,27 +350,6 @@ def test_member_list_marks_values_not_found_for_joined_members(
 
     assert member1["status"] == "nothing"
     assert member1["not_found"] == {"district": ["Pnue"]}
-
-
-@patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())
-@patch.object(svc, "_distinct_values", fake_distinct)
-def test_member_list_marks_public_dashboards_only_when_public_sharing_is_allowed(
-    org, people
-):  # pylint: disable=redefined-outer-name
-    Dashboard.objects.create(org=org, title="Public", is_public=True)
-    Dashboard.objects.create(org=org, title="Default")
-    draft = upload(people["admin"], "list.csv", b"email,district\nmember1@test.com,Pune\n")
-
-    def public_by_title():
-        member1 = next(
-            p for p in svc.member_list(org, draft.id) if p["email"] == "member1@test.com"
-        )
-        return {d["title"]: d["public"] for d in member1["dashboards"]}
-
-    assert public_by_title() == {"Public": True, "Default": False}
-
-    OrgPreferences.objects.create(org=org, allow_public_sharing=False)
-    assert public_by_title() == {"Public": False, "Default": False}
 
 
 @patch.object(svc.WarehouseFactory, "get_warehouse_client", lambda org_warehouse: FakeClient())

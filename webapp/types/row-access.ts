@@ -103,8 +103,7 @@ export interface MemberEntry {
   // values on the sheet that aren't in the data, per column
   not_found?: Record<string, string[]>;
   tables: { table: string; filtered_by: string[] }[];
-  // public: shows all rows, since row access doesn't apply to public dashboards
-  dashboards: { id: number; title: string; scoped: boolean; public: boolean }[];
+  dashboards: { id: number; title: string; scoped: boolean }[];
 }
 
 export interface TableAccessStatus {

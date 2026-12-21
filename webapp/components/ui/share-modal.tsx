@@ -1080,13 +1080,6 @@ export function ShareModal({
                           <strong>Security Notice:</strong> Your data is now exposed to the
                           internet. Anyone with this link can access your {entityLabelLower} data
                           without authentication.
-                          {/* a public dashboard or report skips row access */}
-                          {generalAccess.row_access_on && (
-                            <p className="mt-1" data-testid="public-row-access-notice">
-                              Row access doesn&apos;t apply to public {rtype}s. Every member sees
-                              all rows, not just their own.
-                            </p>
-                          )}
                         </div>
                       </div>
 
