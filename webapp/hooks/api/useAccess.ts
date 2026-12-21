@@ -148,6 +148,8 @@ export interface GeneralAccessState {
   mode: GeneralAccessMode;
   supports_public: boolean;
   allow_public_sharing: boolean;
+  // true only for dashboards and reports in an org with row access on
+  row_access_on?: boolean;
   public_url?: string | null;
   public_access_count: number;
   last_public_accessed?: string | null;

@@ -84,6 +84,7 @@ class GeneralAccessState(Schema):
     mode: GeneralAccessMode  # "internal" | "private" | "public"
     supports_public: bool
     allow_public_sharing: bool  # org-level; when False the Public option is disabled
+    row_access_on: bool = False  # public dashboards and reports skip row access
     public_url: Optional[str] = None
     public_access_count: int = 0
     last_public_accessed: Optional[str] = None
