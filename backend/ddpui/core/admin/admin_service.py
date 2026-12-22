@@ -14,7 +14,6 @@ from ddpui.utils.constants import (
     LAST_ADMIN_ERROR,
     NO_ORG_ADMIN_ERROR,
     ORG_ADMIN_ROLES,
-    TECH4DEV_EMAIL_DOMAIN,
 )
 from ddpui.core.admin.exceptions import AdminOrgCreateError, AdminOrgDeleteError
 from ddpui.models.org import Org, OrgWarehouse
@@ -235,20 +234,17 @@ def delete_org(org: Org) -> None:
 
 
 def list_new_owner_options(org: Org, orguser: OrgUser) -> List[OrgUser]:
-    """The org's other admins outside Tech4Dev: who can take over a removed user's content."""
+    """The org's other admins: who can take over a removed user's content."""
     return list(
         OrgUser.objects.filter(org=org, new_role__slug__in=ORG_ADMIN_ROLES)
         .exclude(id=orguser.id)
-        .exclude(user__email__iendswith=TECH4DEV_EMAIL_DOMAIN)
         .select_related("user", "new_role")
     )
 
 
 def _is_last_org_admin(org: Org, orguser: OrgUser) -> bool:
-    """True if orguser is the org's only admin, not counting Tech4Dev staff."""
+    """True if orguser is the org's only admin."""
     if orguser.new_role is None or orguser.new_role.slug not in ORG_ADMIN_ROLES:
-        return False
-    if orguser.user.email.lower().endswith(TECH4DEV_EMAIL_DOMAIN):
         return False
     return not list_new_owner_options(org, orguser)
 
@@ -287,7 +283,7 @@ def remove_orguser(
     org: Org, requestor: OrgUser, orguser: OrgUser, new_owner_id: int
 ) -> Tuple[Optional[object], Optional[str]]:
     """Remove a user from the target org as a platform admin. Their created content is
-    reassigned to new_owner_id, an org admin outside Tech4Dev, not deleted."""
+    reassigned to new_owner_id, another admin of the org, not deleted."""
     if _is_last_org_admin(org, orguser):
         return None, LAST_ADMIN_ERROR
     options = list_new_owner_options(org, orguser)

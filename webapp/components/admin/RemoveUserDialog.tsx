@@ -38,8 +38,8 @@ interface RemoveUserDialogProps {
 
 /**
  * Remove a user from an org — destructive, but REASSIGNING rather than deleting: the
- * dashboards / charts / report snapshots they created are KEPT and moved to an org
- * admin (outside Tech4Dev) picked here. With no such admin, removal is blocked.
+ * dashboards / charts / report snapshots they created are KEPT and moved to another
+ * admin of the org picked here. With no such admin, removal is blocked.
  *
  * SAFETY GUARDRAIL (non-negotiable): when the dialog opens it fetches the real
  * removal-impact counts and shows them. The confirm button stays DISABLED until
@@ -153,8 +153,8 @@ export function RemoveUserDialog({
 
               {impact !== null && newOwnerOptions.length === 0 && (
                 <p data-testid="removal-no-new-owner" className="text-sm text-destructive">
-                  This org has no admin outside Tech4Dev to take over their content. Make someone an
-                  admin first.
+                  This org has no other admin to take over their content. Make someone an admin
+                  first.
                 </p>
               )}
 

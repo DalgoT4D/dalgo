@@ -886,20 +886,45 @@ def test_admin_can_remove_self_from_selected_org(platform_admin_request):
 
 
 def test_admin_cannot_remove_last_org_admin(platform_admin_request, akshara):
-    """the org's only admin outside Tech4Dev can't be removed; a Tech4Dev admin doesn't count"""
+    """the org's only admin can't be removed"""
     ngo_admin = _make_member(akshara, "admin@akshara.org", ADMIN_ROLE)
-    staff = _make_member(akshara, "staff@projecttech4dev.org", ADMIN_ROLE)
 
     with pytest.raises(HttpError) as excinfo:
-        delete_admin_org_user(platform_admin_request, akshara.id, ngo_admin.id, staff.id)
+        delete_admin_org_user(platform_admin_request, akshara.id, ngo_admin.id, ngo_admin.id)
 
     assert excinfo.value.status_code == 400
     assert str(excinfo.value) == LAST_ADMIN_ERROR
     assert OrgUser.objects.filter(id=ngo_admin.id).exists()
 
 
+def test_admin_in_org_can_remove_other_admin_then_not_self(platform_admin_request, akshara):
+    """once the platform admin is an admin in the org, they can remove the other admin
+    and take their content, but then can't remove themselves"""
+    ngo_admin = _make_member(akshara, "admin@akshara.org", ADMIN_ROLE)
+    me = OrgUser.objects.create(
+        user=platform_admin_request.orguser.user, org=akshara, new_role=_role(ADMIN_ROLE)
+    )
+    chart = Chart.objects.create(
+        title="c",
+        chart_type="bar",
+        schema_name="s",
+        table_name="t",
+        org=akshara,
+        created_by=ngo_admin,
+    )
+
+    delete_admin_org_user(platform_admin_request, akshara.id, ngo_admin.id, me.id)
+
+    assert not OrgUser.objects.filter(id=ngo_admin.id).exists()
+    chart.refresh_from_db()
+    assert chart.created_by_id == me.id
+    with pytest.raises(HttpError) as excinfo:
+        delete_admin_org_user(platform_admin_request, akshara.id, me.id, me.id)
+    assert str(excinfo.value) == LAST_ADMIN_ERROR
+
+
 def test_admin_cannot_demote_last_org_admin(platform_admin_request, akshara):
-    """the org's only admin outside Tech4Dev can't be moved to a non-admin role"""
+    """the org's only admin can't be moved to a non-admin role"""
     ngo_admin = _make_member(akshara, "admin@akshara.org", ADMIN_ROLE)
     payload = AdminChangeRoleSchema(role_uuid=_role(GUEST_ROLE).uuid)
 
@@ -913,16 +938,16 @@ def test_admin_cannot_demote_last_org_admin(platform_admin_request, akshara):
 
 
 def test_admin_remove_needs_an_org_admin_as_new_owner(platform_admin_request, akshara):
-    """removal is blocked without an org admin outside Tech4Dev, and only one can take over"""
+    """removal is blocked without an org admin, and only an admin of the org can take over"""
     member = _make_member(akshara, "member@akshara.org", GUEST_ROLE)
-    staff = _make_member(akshara, "staff@projecttech4dev.org", ADMIN_ROLE)
+    other_member = _make_member(akshara, "other@akshara.org", GUEST_ROLE)
 
     with pytest.raises(HttpError) as excinfo:
-        delete_admin_org_user(platform_admin_request, akshara.id, member.id, staff.id)
+        delete_admin_org_user(platform_admin_request, akshara.id, member.id, other_member.id)
     assert str(excinfo.value) == NO_ORG_ADMIN_ERROR
 
     _make_member(akshara, "admin@akshara.org", ADMIN_ROLE)
-    for bad_owner_id in (staff.id, member.id):
+    for bad_owner_id in (other_member.id, member.id):
         with pytest.raises(HttpError) as excinfo:
             delete_admin_org_user(platform_admin_request, akshara.id, member.id, bad_owner_id)
         assert str(excinfo.value) == INVALID_NEW_OWNER_ERROR
@@ -1119,7 +1144,7 @@ def test_week1_full_admin_lifecycle_flow(
     assert impact.charts_orphaned == 3
     assert impact.reports_orphaned == 1
 
-    # another org admin (outside Tech4Dev) to take over Priya's content
+    # another org admin to take over Priya's content
     new_owner = _make_member(org1, "owner2@akshara.org", ADMIN_ROLE)
 
     priya_ou_id = priya_ou.id

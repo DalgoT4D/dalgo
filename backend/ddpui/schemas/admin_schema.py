@@ -200,7 +200,7 @@ class RemovalImpactSchema(Schema):
     dashboards_orphaned: int
     charts_orphaned: int
     reports_orphaned: int
-    # org admins outside Tech4Dev who can take over the content; empty blocks removal
+    # the org's other admins who can take over the content; empty blocks removal
     new_owner_options: List[AdminOrgUserSchema]
 
 

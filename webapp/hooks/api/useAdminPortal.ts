@@ -227,7 +227,7 @@ export interface RemovalImpact {
   dashboards_orphaned: number;
   charts_orphaned: number;
   reports_orphaned: number;
-  /** Org admins outside Tech4Dev who can take over the content; empty blocks removal. */
+  /** The org's other admins who can take over the content; empty blocks removal. */
   new_owner_options: AdminOrgUser[];
 }
 
