@@ -20,7 +20,7 @@ interface FeatureFlags {
 interface UseFeatureFlagsReturn {
   flags: FeatureFlags | undefined;
   isLoading: boolean;
-  error: any;
+  error: Error | undefined;
   isFeatureFlagEnabled: (flagName: FeatureFlagKeys) => boolean;
 }
 

@@ -1,7 +1,8 @@
 'use client';
 
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import { apiGet, apiPost, apiPut, apiDelete, apiGetBinary } from '@/lib/api';
+import { ExploreCountCache, PREVIEW_TTL } from '@/stores/exploreCache';
 import type { Warehouse, DestinationDefinition } from '@/types/warehouse';
 import type { ConnectionSpecification } from '@/components/connectors/types';
 
@@ -147,7 +148,10 @@ export function useWarehouseTables(fresh?: boolean) {
 
 // Fetch table columns
 export function useTableColumns(schema: string | null, table: string | null) {
-  const url = schema && table ? `/api/warehouse/table_columns/${schema}/${table}` : null;
+  const url =
+    schema && table
+      ? `/api/warehouse/table_columns/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`
+      : null;
 
   return useSWR<TableColumn[]>(url, apiGet, {
     revalidateOnFocus: false,
@@ -204,7 +208,7 @@ export function useTableData(
 
   const url =
     schema && table
-      ? `/api/warehouse/table_data/${schema}/${table}?${searchParams.toString()}`
+      ? `/api/warehouse/table_data/${encodeURIComponent(schema)}/${encodeURIComponent(table)}?${searchParams.toString()}`
       : null;
 
   return useSWR<Record<string, unknown>[]>(url, apiGet, {
@@ -215,16 +219,34 @@ export function useTableData(
 
 // Fetch row count
 export function useTableCount(schema: string | null, table: string | null) {
-  const url = schema && table ? `/api/warehouse/table_count/${schema}/${table}` : null;
+  const { cache } = useSWRConfig();
+  const scope = cache instanceof ExploreCountCache ? cache : undefined;
+  const url =
+    schema && table
+      ? `/api/warehouse/table_count/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`
+      : null;
 
-  return useSWR<{ total_rows: number }>(url, apiGet, {
+  // Scoped counts live as long as their preview. Charts and the legacy page
+  // continue using their usual SWR revalidation policy.
+  const options = scope && { expectedOrg: scope.org, signal: scope.controller.signal };
+  return useSWR<{ total_rows: number }>(url, scope ? (path) => apiGet(path, options) : apiGet, {
     revalidateOnFocus: false,
+    ...(scope && {
+      revalidateIfStale: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+      onSuccess: () => {
+        scope.expiresAt = Date.now() + PREVIEW_TTL;
+      },
+    }),
   });
 }
 
 // Download table as CSV (imperative, not hook)
 export async function downloadTableCSV(schema: string, table: string): Promise<void> {
-  const blob = await apiGetBinary(`/api/warehouse/download/${schema}/${table}`);
+  const blob = await apiGetBinary(
+    `/api/warehouse/download/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`
+  );
 
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement('a');
