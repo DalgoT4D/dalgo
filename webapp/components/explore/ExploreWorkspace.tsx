@@ -18,6 +18,7 @@ import type { WarehouseTable } from '@/types/explore';
 import { StatisticsPane } from './StatisticsPane';
 import { TableViewTabs } from './TableViewTabs';
 import { TablePreview } from './TablePreview';
+import { GridToolbar } from './GridToolbar';
 import { SqlEditor } from './SqlEditor';
 
 interface Props {
@@ -200,6 +201,7 @@ const TablePanel = memo(function TablePanel({
   );
   const [downloading, setDownloading] = useState(false);
   const pane = showStatistics ? tab.pane : ExploreTab.PREVIEW;
+  const [statisticsTools, setStatisticsTools] = useState<HTMLDivElement | null>(null);
   const [visitedStatistics, setVisitedStatistics] = useState(pane === ExploreTab.STATISTICS);
 
   async function download() {
@@ -230,20 +232,32 @@ const TablePanel = memo(function TablePanel({
             className="@container flex h-12 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-primary/15 px-3 thin-scrollbar"
           >
             <TableViewTabs showStatistics={showStatistics} />
+            {showStatistics && (
+              <div
+                ref={setStatisticsTools}
+                className={cn(
+                  'flex flex-1 items-center justify-between gap-3',
+                  pane !== ExploreTab.STATISTICS && 'hidden'
+                )}
+              />
+            )}
             {pane === ExploreTab.PREVIEW && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={download}
-                disabled={downloading}
-                data-testid="explore-download"
-                aria-label="Download CSV"
-                title="Download the entire table, including hidden columns and rows outside the filters"
-                className="border border-primary/25 text-[13px] text-teal-800 hover:bg-primary/10 hover:text-teal-900"
-              >
-                {downloading ? <Loader2 className="animate-spin" /> : <Download />}{' '}
-                <span className="hidden @[590px]:inline">Download CSV</span>
-              </Button>
+              <>
+                <GridToolbar tab={tab} />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={download}
+                  disabled={downloading}
+                  data-testid="explore-download"
+                  aria-label="Download CSV"
+                  title="Download the entire table, including hidden columns and rows outside the filters"
+                  className="border border-primary/25 text-[13px] text-teal-800 hover:bg-primary/10 hover:text-teal-900"
+                >
+                  {downloading ? <Loader2 className="animate-spin" /> : <Download />}{' '}
+                  <span className="hidden @[590px]:inline">Download CSV</span>
+                </Button>
+              </>
             )}
           </div>
         )}
@@ -266,7 +280,13 @@ const TablePanel = memo(function TablePanel({
             value={ExploreTab.STATISTICS}
             className="min-h-0 overflow-hidden data-[state=inactive]:hidden"
           >
-            <StatisticsPane schema={tab.schema} table={tab.table} />
+            <StatisticsPane
+              active={active && pane === ExploreTab.STATISTICS}
+              schema={tab.schema}
+              table={tab.table}
+              org={tab.org}
+              tools={statisticsTools}
+            />
           </TabsContent>
         )}
       </Tabs>

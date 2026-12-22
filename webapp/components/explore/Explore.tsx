@@ -13,6 +13,7 @@ import { useWarehouseTables, syncWarehouseTables } from '@/hooks/api/useWarehous
 import { useFeatureFlags, FeatureFlagKeys } from '@/hooks/api/useFeatureFlags';
 import { ProjectTree } from './ProjectTree';
 import { tableNodeId } from './tableTree';
+import { RowInspector, RowInspectorProvider } from './RowInspector';
 import { toastError, toastSuccess } from '@/lib/toast';
 import { ExploreWorkspace } from './ExploreWorkspace';
 import { EXPLORE_DIMENSIONS } from '@/constants/explore';
@@ -151,55 +152,59 @@ function ExplorePage({ org }: { org: string }) {
   return (
     <div data-ph-mask className="ph-no-capture sentry-block h-full flex flex-col bg-white">
       {/* Main Content Area */}
-      <div key={workspaceRevision} className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Resizable Sidebar */}
-        <Resizable
-          width={sidebarWidth}
-          height={0}
-          onResize={handleResize}
-          minConstraints={[EXPLORE_DIMENSIONS.SIDEBAR_MIN_WIDTH, 0]}
-          maxConstraints={[EXPLORE_DIMENSIONS.SIDEBAR_MAX_WIDTH, 0]}
-          handle={
-            <div className="absolute right-0 top-0 h-full w-1 cursor-col-resize bg-border hover:bg-primary/50 transition-colors" />
-          }
-          axis="x"
-        >
-          <div
-            className="relative h-full flex flex-col shrink-0 border-r bg-white"
-            style={{ width: sidebarWidth }}
+      <RowInspectorProvider key={workspaceRevision}>
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          {/* Resizable Sidebar */}
+          <Resizable
+            width={sidebarWidth}
+            height={0}
+            onResize={handleResize}
+            minConstraints={[EXPLORE_DIMENSIONS.SIDEBAR_MIN_WIDTH, 0]}
+            maxConstraints={[EXPLORE_DIMENSIONS.SIDEBAR_MAX_WIDTH, 0]}
+            handle={
+              <div className="absolute right-0 top-0 h-full w-1 cursor-col-resize bg-border hover:bg-primary/50 transition-colors" />
+            }
+            axis="x"
           >
-            <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-              <Database className="size-4 text-teal-700" />
-              <DocsLink path="/data/explore">
-                <h1
-                  className="text-lg font-semibold tracking-tight"
-                  data-testid="explore-page-title"
-                >
-                  Explore
-                </h1>
-              </DocsLink>
+            <div
+              className="relative h-full flex flex-col shrink-0 border-r bg-white"
+              style={{ width: sidebarWidth }}
+            >
+              <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+                <Database className="size-4 text-teal-700" />
+                <DocsLink path="/data/explore">
+                  <h1
+                    className="text-lg font-semibold tracking-tight"
+                    data-testid="explore-page-title"
+                  >
+                    Explore
+                  </h1>
+                </DocsLink>
+              </div>
+              {tableError && (
+                <p className="mx-3 mt-3 text-sm text-destructive" role="alert">
+                  {tableError.message || 'Couldn’t load tables. Sync to retry.'}
+                </p>
+              )}
+              <RowInspector>
+                <ProjectTree
+                  tables={tables ?? []}
+                  loading={tablesLoading || isSyncing}
+                  onSync={handleSync}
+                  onTableSelect={handleTableSelect}
+                  selectedTable={selectedTable}
+                  openTableIds={openTableIds}
+                />
+              </RowInspector>
             </div>
-            {tableError && (
-              <p className="mx-3 mt-3 text-sm text-destructive" role="alert">
-                {tableError.message || 'Couldn’t load tables. Sync to retry.'}
-              </p>
-            )}
-            <ProjectTree
-              tables={tables ?? []}
-              loading={tablesLoading || isSyncing}
-              onSync={handleSync}
-              onTableSelect={handleTableSelect}
-              selectedTable={selectedTable}
-              openTableIds={openTableIds}
-            />
-          </div>
-        </Resizable>
+          </Resizable>
 
-        {/* Main Content */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-white">
-          <ExploreWorkspace org={org} tables={tables ?? []} showStatistics={showStatisticsTab} />
+          {/* Main Content */}
+          <div className="flex-1 flex flex-col overflow-hidden bg-white">
+            <ExploreWorkspace org={org} tables={tables ?? []} showStatistics={showStatisticsTab} />
+          </div>
         </div>
-      </div>
+      </RowInspectorProvider>
     </div>
   );
 }

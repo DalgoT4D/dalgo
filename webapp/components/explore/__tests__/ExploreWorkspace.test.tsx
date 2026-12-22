@@ -146,6 +146,25 @@ it.each([ROLES.ADMIN, ROLES.ANALYST, ROLES.SUPER_ADMIN])('shows Explore for %s',
   );
 });
 
+it('keeps a resized column through sorting without fetching rows for a resize', async () => {
+  const user = userEvent.setup();
+  post.mockResolvedValue(response('first order'));
+  render(<ExplorePage />);
+  await user.click(screen.getByText('orders'));
+  expect(await screen.findByText('first order')).toBeVisible();
+  expect(screen.getByTestId('preview-total')).toHaveTextContent('750 rows total');
+  const handle = () => screen.getByRole('separator', { name: 'Resize description' });
+  const width = Number(handle().getAttribute('aria-valuenow'));
+  fireEvent.keyDown(handle(), { key: 'ArrowRight' });
+  expect(handle()).toHaveAttribute('aria-valuenow', String(width + 10));
+  expect(post).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByTestId('sort-description'));
+  expect(await screen.findByText('first order')).toBeVisible();
+  expect(handle()).toHaveAttribute('aria-valuenow', String(width + 10));
+  fireEvent.doubleClick(handle());
+  expect(handle()).toHaveAttribute('aria-valuenow', String(width));
+  expect(post).toHaveBeenCalledTimes(2);
+});
 it('keeps the selected pane per table, focuses existing tabs, and closes to the neighbor or tree', async () => {
   const user = userEvent.setup();
   post.mockResolvedValue(response('rows'));
@@ -197,6 +216,57 @@ it('toggles SQL without losing the draft, results or the previous statistics pan
   expect(editor).toHaveValue('SELECT 1 AS draft');
   expect(screen.getByText('last run')).toBeVisible();
   expect(post).toHaveBeenCalledTimes(2);
+});
+
+it('lets Columns change pins independently of visibility without refetching the table', async () => {
+  const user = userEvent.setup();
+  const result = response('first order');
+  result.data.columns.push({ name: 'amount', data_type: 'numeric(14,2)' });
+  result.data.rows[0].push(20);
+  post.mockResolvedValue(result);
+  render(<ExplorePage />);
+  await user.click(screen.getByText('orders'));
+  await screen.findByText('first order');
+  await user.click(screen.getByTestId('toolbar-columns'));
+  const amount = screen.getByRole('checkbox', { name: 'Show amount' });
+  const pin = () => screen.getByRole('button', { name: 'Freeze amount left' });
+  const tab = () => useExploreStore.getState().openTables[0];
+  await user.click(pin());
+  expect(tab().frozen).toEqual(['amount']);
+  expect(amount).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Unfreeze amount' }));
+  expect(tab().frozen).toEqual([]);
+  await user.click(pin());
+  await user.click(amount);
+  expect(tab().hidden).toEqual(['amount']);
+  expect(tab().frozen).toEqual([]);
+  expect(pin()).toBeDisabled();
+  await user.click(screen.getByTestId('show-all-columns'));
+  expect(pin()).toBeEnabled();
+  expect(pin()).toHaveAttribute('aria-pressed', 'false');
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it('opens row details with one click while preserving text selection and the loaded table', async () => {
+  const user = userEvent.setup();
+  post.mockResolvedValue(response('first order'));
+  render(<ExplorePage />);
+  await user.click(screen.getByText('orders'));
+  const cell = await screen.findByText('first order');
+  const selection = window.getSelection()!;
+  try {
+    selection.selectAllChildren(cell);
+    fireEvent.click(cell);
+    expect(screen.getByTestId('row-tables-tab')).toHaveAttribute('aria-selected', 'true');
+    expect(selection.toString()).toBe('first order');
+  } finally {
+    selection.removeAllRanges();
+  }
+  await user.click(cell);
+  expect(screen.getByTestId('row-details-panel')).toHaveTextContent('first order');
+  await user.keyboard('{Escape}');
+  expect(screen.getByTestId('row-tables-tab')).toHaveAttribute('aria-selected', 'true');
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 it('ignores closed previews and discards SQL and rows on an organization change', async () => {
@@ -362,6 +432,8 @@ it('jumps directly to a distant row, reuses adjacent pages, and preserves the vi
   const cell = grid.querySelector('[data-row="1000000"]');
   expect(cell.closest('tr')).toHaveAttribute('aria-rowindex', '1000002');
   expect(screen.getAllByTestId('explore-row').length).toBeLessThan(70);
+  fireEvent.click(cell);
+  expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 1,000,001');
   fireEvent.wheel(grid, { deltaY: -20 });
   await waitFor(() => expect(grid).toHaveAttribute('data-window-offset', '999700'));
   expect(post.mock.calls[2][1]).toMatchObject({ cursor: 'before-1000000' });
@@ -369,6 +441,7 @@ it('jumps directly to a distant row, reuses adjacent pages, and preserves the vi
   expect(grid.scrollTop).toBe(300 * 32);
   expect(grid.scrollLeft).toBe(210);
   expect(screen.getByTestId('preview-range')).toHaveTextContent('999,701–1,000,300');
+  expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 1,000,001');
   await user.click(screen.getByTestId('preview-previous'));
   expect(grid.scrollTop).toBe(0);
   await user.click(screen.getByTestId('preview-next'));
@@ -408,9 +481,11 @@ it('discards a late prefetch if reversing direction put the trimmed rows back in
     scroll(1450);
     expect(post.mock.calls[5][1]).toMatchObject({ cursor: 'next-1500' });
     scroll(10);
+    fireEvent.click(grid.querySelector('[data-row="11"]'));
     await act(async () => forward.resolve(largePage(1500)));
     expect(grid).toHaveAttribute('data-window-offset', '0');
     expect(grid.scrollTop).toBe(10 * 32 + 5);
+    expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 12');
 
     // A subsequent prefetch in the intended direction can still advance.
     scroll(1450);
@@ -445,12 +520,15 @@ it('preserves the viewport in both directions across trims and avoids warehouse 
       await waitFor(() => expect(grid).toHaveAttribute('data-window-rows', String((n + 1) * 300)));
     }
     scroll(1420);
+    fireEvent.click(grid.querySelector('[data-row="1421"]'));
+    expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 1,422');
     scroll(1450);
     await waitFor(() => expect(grid).toHaveAttribute('data-window-offset', '300'));
     expect(grid.scrollTop).toBe(1150 * 32 + 5);
     expect(screen.getByTestId('preview-range')).toHaveTextContent('301–1,800');
     expect(grid.scrollLeft).toBe(125);
     expect(grid).toHaveAttribute('data-window-rows', '1500');
+    expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 1,422');
     scroll(20);
     await waitFor(() => expect(grid).toHaveAttribute('data-window-offset', '0'));
     expect(grid.scrollTop).toBe(320 * 32 + 5);
@@ -538,6 +616,45 @@ it('reruns an expired SQL page from the last submission, keeping draft changes i
   expect(editor).toHaveValue('SELECT 2');
 });
 
+it('seeks a nearby filtered row by cursor and rejects a target past the short final page', async () => {
+  const first = largePage(0);
+  const last = largePage(300, 7);
+  last.data.next_cursor = null;
+  last.data.page_size = 300;
+  post
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(last)
+    .mockResolvedValueOnce(last);
+  render(<ExplorePage />);
+  fireEvent.click(screen.getByText('orders'));
+  await screen.findByText('row-1');
+  const store = useExploreStore.getState;
+  const filters = [{ column: 'description', operator: 'contains' as const, value: 'row-' }];
+  act(() => store().updateTable(store().activeTableKey, { filters }));
+  const grid = await screen.findByTestId('explore-grid');
+  await screen.findByText('row-1');
+  jump('20');
+  const selected = grid.querySelector('[data-row="19"]');
+  Object.defineProperty(grid, 'clientHeight', { value: 400 });
+  fireEvent.click(selected);
+  expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 20');
+  jump('350');
+  expect(await screen.findByRole('alert')).toHaveTextContent('No row at that position');
+  expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 20');
+  expect(grid.scrollTop).toBe(19 * 32);
+  expect(grid).toHaveAttribute('data-window-rows', '300');
+  jump('305');
+  await screen.findByText('row-305');
+  expect(post.mock.calls[3][1]).toMatchObject({ filters, cursor: 'next-300' });
+  expect(post.mock.calls[3][1]).not.toHaveProperty('offset');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByTestId('row-tables-tab')).toHaveAttribute('aria-selected', 'true');
+  expect(grid.scrollTop).toBe(304 * 32);
+  expect(grid).toHaveAttribute('data-window-rows', '307');
+  expect(screen.getByTestId('preview-next')).toBeDisabled();
+});
+
 it.each([null, 'job-reference'])(
   'jumps in the last SQL result while preserving the draft, job and full CSV (%s)',
   async (token) => {
@@ -577,3 +694,29 @@ it.each([null, 'job-reference'])(
     );
   }
 );
+
+it('drops row details and cache when a continuation drifts, then starts clean on reload', async () => {
+  post
+    .mockResolvedValueOnce(largePage(0))
+    .mockResolvedValueOnce(largePage(301))
+    .mockResolvedValueOnce(response('fresh data'));
+  render(<ExplorePage />);
+  fireEvent.click(screen.getByText('orders'));
+  fireEvent.click(await screen.findByText('row-1'));
+  expect(screen.getByTestId('row-details-panel')).toHaveTextContent('Row 1');
+  fireEvent.click(screen.getByTestId('preview-next'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('results changed');
+  expect(screen.queryByTestId('explore-grid')).toBeNull();
+  expect(useExploreStore.getState().openTables[0].preview).toBeUndefined();
+  expect(screen.getByTestId('row-tables-tab')).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(screen.getByTestId('preview-retry'));
+  await screen.findByText('fresh data');
+  expect(post.mock.calls[2][1]).toEqual({
+    schema: 'demo',
+    table: 'orders',
+    filters: [],
+    sorts: [],
+    filter_mode: 'and',
+  });
+  expect(screen.getByTestId('explore-grid').scrollTop).toBe(0);
+});

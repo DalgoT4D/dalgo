@@ -158,15 +158,6 @@ export function useTableColumns(schema: string | null, table: string | null) {
   });
 }
 
-// Fetch table column types (for statistics)
-export function useTableColumnTypes(schema: string | null, table: string | null) {
-  const url = schema && table ? `/api/warehouse/v1/table_data/${schema}/${table}` : null;
-
-  return useSWR<TableColumnWithType[]>(url, apiGet, {
-    revalidateOnFocus: false,
-  });
-}
-
 // The Explore reader only returns catalog metadata. Legacy orgs still use their
 // existing column endpoint, which doesn't expose keys or a qualified SQL name.
 export function useTableStructure(schema: string, table: string, org?: string) {
