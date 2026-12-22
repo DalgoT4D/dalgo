@@ -13,9 +13,10 @@ TODO: add an LRU cap if cached engines ever approach the process fd limit. Idle
 engines are disposed (sockets closed) but their entries are never removed.
 """
 
-import hashlib
+import hmac
 import json
 import os
+import secrets
 import threading
 import time
 from dataclasses import dataclass
@@ -70,6 +71,8 @@ class CachedEngine:
             return True
 
 
+# Pool identities only need to be stable for the lifetime of this in-memory registry.
+_FINGERPRINT_KEY = secrets.token_bytes(32)
 # Entries are never removed, only disposed, so this dict only ever grows.
 _engines: dict[str, CachedEngine] = {}
 # One lock per cache_key, so one org never builds two engines and orgs never wait on each other.
@@ -95,14 +98,12 @@ def pool_kwargs() -> dict:
 
 def fingerprint(wtype: str, creds: dict) -> str:
     """
-    Cache key for a set of warehouse credentials. Hashes the full creds, not a subset:
-    trial warehouses differ only by `database`, so a narrower key would hand one org
-    an engine pointed at another's. Keying on creds also puts rotated ones on a new
-    key. Call before the creds reach a client, which normalises sslmode.
+    Key the pool by the complete connection configuration. Trial warehouses can
+    differ only by database, and credential rotation must select a new pool.
+    Compute the keyed fingerprint before a client normalises sslmode.
     """
-    digest = hashlib.sha256(
-        json.dumps(creds, sort_keys=True, default=str).encode("utf-8")
-    ).hexdigest()
+    config = json.dumps(creds, sort_keys=True, default=str).encode("utf-8")
+    digest = hmac.digest(_FINGERPRINT_KEY, config, "sha256").hex()
     return f"{wtype}:{digest}"
 
 
