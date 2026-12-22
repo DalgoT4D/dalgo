@@ -1,9 +1,12 @@
 // types/explore.ts
 
-import { TableType, TranslatedDataType } from '@/constants/explore';
-import { TaskProgressStatus } from '@/constants/pipeline';
+import type { TableType, TranslatedDataType } from '@/constants/explore';
+import type { TaskProgressStatus } from '@/constants/pipeline';
 
 export interface WarehouseTable {
+  qualified_name?: string;
+  warehouse_scope?: string;
+  warehouse_dialect?: 'postgres' | 'bigquery';
   id: string;
   name: string;
   schema: string;

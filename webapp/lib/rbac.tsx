@@ -42,6 +42,7 @@ export const PERMISSIONS = {
   CAN_EDIT_WAREHOUSE: 'can_edit_warehouse',
   CAN_DELETE_WAREHOUSES: 'can_delete_warehouses',
   CAN_VIEW_WAREHOUSE_DATA: 'can_view_warehouse_data',
+  CAN_EXECUTE_EXPLORE_SQL: 'can_execute_explore_sql',
 
   // Connections
   CAN_VIEW_CONNECTIONS: 'can_view_connections',

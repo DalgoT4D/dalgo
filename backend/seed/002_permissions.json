@@ -758,5 +758,13 @@
             "name": "Can Manage Row Access",
             "slug": "can_manage_row_access"
         }
+    },
+    {
+        "model": "ddpui.Permission",
+        "pk": 96,
+        "fields": {
+            "name": "Can Execute Explore SQL",
+            "slug": "can_execute_explore_sql"
+        }
     }
 ]

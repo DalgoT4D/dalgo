@@ -14,6 +14,8 @@ import sqlalchemy.exc
 from django.http import StreamingHttpResponse
 from ddpui import auth
 from ddpui.core import dbtautomation_service
+from ddpui.core.explore import service as explore
+from ddpui.core.explore.access import warehouse_access
 from ddpui.core.warehousefunctions import get_warehouse_data, fetch_warehouse_tables
 from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.models.org import OrgWarehouse
@@ -49,30 +51,41 @@ logger = CustomLogger("ddpui")
 
 
 @warehouse_router.get("/tables/{schema_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table(request, schema_name: str):
     """Fetches table names from a warehouse"""
+    if request.explore_reader:
+        return sorted(
+            name for schema, name in request.explore_reader.tables() if schema == schema_name
+        )
     return get_warehouse_data(request, "tables", schema_name=schema_name)
 
 
 @warehouse_router.get("/schemas")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_schema(request):
     """Fetches schema names from a warehouse"""
+    if request.explore_reader:
+        return sorted({schema for schema, _ in request.explore_reader.tables()})
     return get_warehouse_data(request, "schemas")
 
 
 @warehouse_router.get("/table_columns/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table_columns(request, schema_name: str, table_name: str):
     """Fetches column names for a specific table from a warehouse"""
+    if request.explore_reader:
+        return [
+            {"name": col.name, "data_type": col.data_type}
+            for col in request.explore_reader.columns(schema_name, table_name)
+        ]
     return get_warehouse_data(
         request, "table_columns", schema_name=schema_name, table_name=table_name
     )
 
 
 @warehouse_router.get("/column-values/{schema_name}/{table_name}/{column_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_column_values(request, schema_name: str, table_name: str, column_name: str):
     """Fetches distinct values for a specific column from a table using query builder"""
     orguser = request.orguser
@@ -133,7 +146,7 @@ def get_column_values(request, schema_name: str, table_name: str, column_name: s
 
 
 @warehouse_router.get("/table_data/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table_data(
     request,
     schema_name: str,
@@ -157,7 +170,7 @@ def get_table_data(
 
 
 @warehouse_router.get("/table_count/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table_count(request, schema_name: str, table_name: str):
     """Fetches the total number of rows for a specified table."""
     try:
@@ -193,7 +206,7 @@ def get_json_column_spec(request, source_schema: str, input_name: str, json_colu
 
 
 @warehouse_router.get("/v1/table_data/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_warehouse_table_columns_spec(request, schema_name: str, table_name: str):
     """
     Get the json column(s) spec of a table in a warehouse
@@ -221,7 +234,7 @@ def get_warehouse_table_columns_spec(request, schema_name: str, table_name: str)
 
 
 @warehouse_router.post("/insights/metrics/")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def post_data_insights(request, payload: RequestorColumnSchema):
     """
     Run all the require queries to fetch insights for a column
@@ -255,7 +268,7 @@ def post_data_insights(request, payload: RequestorColumnSchema):
 
 
 @warehouse_router.get("/download/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_download_warehouse_data(request, schema_name: str, table_name: str):
     """Stream and download data from a table in the warehouse"""
 
@@ -512,12 +525,16 @@ def get_warehouse_llm_analysis_sessions(
 
 
 @warehouse_router.get("/sync_tables")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_warehouse_schemas_and_tables(request, fresh: int = 0):
     """
     Get all tables under all schemas in the warehouse
     Read from warehouse directly if no cache is found
     """
+    if request.explore_reader:
+        # Return only this reader's tables. The ingestion cache uses different grants.
+        return explore.list_tables(request.explore_reader, request.explore_warehouse)
+
     orguser: OrgUser = request.orguser
     org = orguser.org
 
