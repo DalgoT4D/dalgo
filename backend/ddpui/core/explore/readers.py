@@ -130,6 +130,40 @@ class PostgresReader:
             [Column(col.name, types.get(col.type_code, "unknown")) for col in fields], rows
         )
 
+    def read_window(self, sql: str, params, skip: int, take: int) -> Result:
+        """Visit a slice without changing the plan or transferring skipped rows.
+
+        Never hold a transaction or a server cursor between HTTP requests.
+        The same DECLARE statement is used at every depth. In particular, do
+        not inject varying LIMITs into a view or into a user query.
+        """
+        deadline = monotonic() + timeout_seconds()
+        with self._read_only_cursor() as control:
+            # Coordinated scans can start midway through a large relation.
+            # Workers can interleave unordered tuples differently on each read.
+            control.execute("SET LOCAL synchronize_seqscans = off")
+            control.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+            name = f"explore_{uuid4().hex}"
+            with control.connection.cursor(name=name, scrollable=False) as cursor:
+                cursor.execute(sql, params)
+                # MOVE accepts a signed 32-bit count, while absolute row
+                # positions can be larger. Stop immediately at end of data.
+                while skip:
+                    if skip > 2**31 - 1:
+                        control.execute(f'MOVE FORWARD 2147483647 FROM "{name}"')
+                        skip = skip - (2**31 - 1) if control.rowcount == 2**31 - 1 else 0
+                    else:
+                        cursor.scroll(skip, mode="relative")
+                        skip = 0
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise ExploreError(408, QUERY_TIMEOUT)
+                    control.execute(
+                        "SET LOCAL statement_timeout = %s", (max(1, int(remaining * 1000)),)
+                    )
+                rows = cursor.fetchmany(take)
+                return self._result(control, cursor.description, rows)
+
     def export_rows(self, sql: str):
         """Yield positional column names, then rows from one server-side cursor."""
         deadline = monotonic() + timeout_seconds()

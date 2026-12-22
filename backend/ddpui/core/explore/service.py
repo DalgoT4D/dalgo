@@ -8,19 +8,24 @@ from contextlib import closing
 from decimal import Decimal
 from typing import TextIO
 
+from django.conf import settings
 from django.core import signing
 from sqlglot.errors import SqlglotError
 
 from ddpui.core.ai.guards import sql_guard
 from ddpui.core.explore.errors import ACCESS_DENIED, INVALID_QUERY, READ_ONLY, ExploreError
+from ddpui.core.explore.paging import Page, read_page
 from ddpui.core.explore.preview import compile_preview, require_column
 from ddpui.core.explore.readers import BigQueryReader, PostgresReader
 from ddpui.core.explore.scope import warehouse_scope
 from ddpui.models.org import OrgWarehouse
 from ddpui.models.org_user import OrgUser
 from ddpui.schemas.warehouse_api_schemas import (
+    ExploreColumn,
     ExplorePreviewRequest,
     ExploreQueryDownloadRequest,
+    ExploreQueryResult,
+    ExploreResult,
     ExploreSort,
 )
 from ddpui.utils.helpers import convert_to_standard_types
@@ -48,6 +53,19 @@ def _value(value):
     return str(converted)
 
 
+def _result(page: Page, result_type=ExploreResult):
+    return result_type(
+        columns=[ExploreColumn(name=c.name, data_type=c.data_type) for c in page.raw.columns],
+        rows=[[_value(value) for value in row] for row in page.raw.rows],
+        offset=page.offset,
+        page_size=page.page_size,
+        previous_cursor=page.previous_cursor,
+        next_cursor=page.next_cursor,
+        page_token=page.page_token,
+        total_rows=page.total_rows,
+    )
+
+
 def list_tables(reader: Reader, warehouse: OrgWarehouse):
     scope = warehouse_scope(reader, warehouse)
     return [
@@ -62,6 +80,17 @@ def list_tables(reader: Reader, warehouse: OrgWarehouse):
         }
         for schema, table in sorted(reader.tables())
     ]
+
+
+def preview(reader: Reader, membership: OrgUser, warehouse_id: int, payload: ExplorePreviewRequest):
+    size = settings.EXPLORE_PREVIEW_BATCH_SIZE
+    if size <= 0:
+        raise ExploreError(503, "Configure a positive preview batch size.")
+    columns = reader.columns(payload.schema_name, payload.table)
+    scope = [warehouse_id, payload.model_dump(exclude={"cursor", "offset", "page_token"})]
+    return _result(
+        read_page(reader, membership, scope, size, payload.cursor, payload=payload, columns=columns)
+    )
 
 
 def _guarded_sql(reader: Reader, sql: str, *, max_rows: int | None) -> str:
@@ -98,6 +127,32 @@ def _export_signer(reader: Reader, membership: OrgUser, warehouse: OrgWarehouse,
     ]
     digest = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
     return signing.TimestampSigner(salt=f"ddpui.explore.csv.v1.{digest}")
+
+
+def query(
+    reader: Reader,
+    membership: OrgUser,
+    warehouse: OrgWarehouse,
+    sql: str,
+    cursor=None,
+    *,
+    offset=None,
+    page_token=None,
+):
+    size = settings.EXPLORE_SQL_MAX_ROWS
+    if size <= 0:
+        raise ExploreError(503, "Configure a positive SQL page size.")
+    statement = _guarded_sql(reader, sql, max_rows=None)
+    scope = [warehouse_scope(reader, warehouse), sql]
+    page = read_page(
+        reader, membership, scope, size, cursor, sql=statement, jump=offset, token=page_token
+    )
+    result = _result(page, ExploreQueryResult)
+    # Keep the original download contract on all pages, including the tail.
+    result.truncated = bool(page.previous_cursor or page.next_cursor)
+    if result.truncated:
+        result.export_token = _export_signer(reader, membership, warehouse, sql).sign("csv")
+    return result
 
 
 def _csv_value(value):

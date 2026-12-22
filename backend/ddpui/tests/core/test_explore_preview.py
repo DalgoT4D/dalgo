@@ -1,12 +1,17 @@
 """Preview rule composition, ordering and signed paging without a warehouse connection."""
 
+import re
+import sqlite3
+from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
 from ddpui.core.explore.errors import ExploreError
 from ddpui.core.explore.preview import compile_preview
-from ddpui.core.explore.readers import Column
+from ddpui.core.explore.readers import Column, Result
+from ddpui.core.explore.service import preview
 from ddpui.schemas.warehouse_api_schemas import ExplorePreviewRequest
 
 SOUTH = {"column": "region", "operator": "eq", "value": "South"}
@@ -20,6 +25,86 @@ SQL_LIKE_VALUES = [
     "x` SELECT 1 --",
     "x/*comment*/y\nSELECT 1",
 ]
+
+
+@pytest.fixture
+def page(settings):
+    """Run the portable portion of the Postgres preview SQL on the training_wide pattern."""
+    settings.EXPLORE_PREVIEW_BATCH_SIZE = 300
+    columns = [Column("id", "integer", True), Column("region", "text"), Column("status", "text")]
+    membership = SimpleNamespace(user_id=1, id=2, org_id=3)
+    regions = ["North", "South", "East", "West"]
+    statuses = ["Scheduled", "Complete", "Review"]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, region TEXT, status TEXT)")
+        db.executemany(
+            "INSERT INTO events VALUES (?, ?, ?)",
+            [(i, regions[(i - 1) % 4], statuses[i % 3]) for i in range(1, 751)],
+        )
+
+        def execute(sql, params):
+            # Translate DBAPI parameter markers only. Values stay bound.
+            sql = re.sub(r"%\((\w+)\)s", r":\1", sql)
+            return Result(columns, db.execute(sql, params).fetchall())
+
+        reader = SimpleNamespace(
+            dialect="postgres", catalog="local", columns=lambda *_: columns, execute=execute
+        )
+
+        def fetch(**params):
+            payload = ExplorePreviewRequest(schema="main", table="events", **params)
+            return preview(reader, membership, 4, payload)
+
+        yield fetch
+
+
+def test_multiple_choices_and_other_columns_match_all_by_default(page):
+    assert len(page(filters=[SOUTH, COMPLETE]).rows) == 62
+    result = page(filters=[COMPLETE, SOUTH, REVIEW])
+    assert len(result.rows) == 125
+    assert all(
+        region == "South" and status in ("Complete", "Review") for _, region, status in result.rows
+    )
+
+
+def test_match_any_keeps_both_sides_of_a_range_together(page):
+    filters = [
+        {"column": "id", "operator": "gt", "value": "730"},
+        COMPLETE,
+        {"column": "id", "operator": "lte", "value": "745"},
+    ]
+    result = page(filters=filters, filter_mode="or")
+    assert [row[0] for row in result.rows] == [
+        i for i in range(1, 751) if 730 < i <= 745 or i % 3 == 1
+    ]
+    assert result.next_cursor is None
+
+
+def test_match_any_and_ordered_sorts_apply_before_paging(page):
+    params = dict(filters=[SOUTH, COMPLETE], filter_mode="or", sorts=SORTS)
+    first = page(**params)
+    second = page(**params, cursor=first.next_cursor)
+    assert (len(first.rows), len(second.rows)) == (300, 76)
+    assert second.next_cursor is None
+    assert (first.rows[-1][0], second.rows[0][0]) == (158, 146)
+    rows = first.rows + second.rows
+    assert len({row[0] for row in rows}) == 376
+    assert rows == sorted(rows, key=lambda row: (row[2], -row[0]))
+
+
+@pytest.mark.parametrize("change", [{"filter_mode": "and"}, {"sorts": SORTS[::-1]}])
+def test_cursor_cannot_cross_match_modes_or_sort_priorities(page, change):
+    params = dict(filters=[SOUTH, COMPLETE], filter_mode="or", sorts=SORTS)
+    first = page(**params)
+    with pytest.raises(ExploreError) as error:
+        page(cursor=first.next_cursor, **{**params, **change})
+    assert error.value.status == 409
+
+
+def test_legacy_single_sort_keeps_the_same_tie_breaker(page):
+    old = page(sort=SORTS[0])
+    assert old.rows == page(sorts=SORTS[:1]).rows
+    assert [row[0] for row in old.rows[:3]] == [1, 4, 7]
 
 
 @pytest.mark.parametrize("dialect", ["postgres", "bigquery"])

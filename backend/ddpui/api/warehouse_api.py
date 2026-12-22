@@ -19,9 +19,11 @@ from ddpui import auth
 from ddpui.core import dbtautomation_service
 from ddpui.core.explore import service as explore
 from ddpui.core.explore.access import (
+    explore_access,
     explore_sql_access,
     warehouse_access,
 )
+from ddpui.utils.response_wrapper import ApiResponse, api_response
 from ddpui.core.warehousefunctions import get_warehouse_data, fetch_warehouse_tables
 from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.models.org import OrgWarehouse
@@ -37,7 +39,11 @@ from ddpui.core.datainsights.generate_result import GenerateResult, poll_for_col
 from ddpui.celeryworkers.tasks import summarize_warehouse_results
 
 from ddpui.schemas.warehouse_api_schemas import (
+    ExplorePreviewRequest,
     ExploreQueryDownloadRequest,
+    ExploreQueryRequest,
+    ExploreQueryResult,
+    ExploreResult,
     RequestorColumnSchema,
     AskWarehouseRequest,
     SaveLlmSessionRequest,
@@ -55,6 +61,32 @@ from ddpui.utils.redis_client import RedisClient
 
 warehouse_router = Router()
 logger = CustomLogger("ddpui")
+
+
+@warehouse_router.post("/explore/preview", response=ApiResponse[ExploreResult])
+@explore_access
+def post_explore_preview(request, payload: ExplorePreviewRequest):
+    """Return one ordered, filtered batch and an optional signed continuation."""
+    data = explore.preview(
+        request.explore_reader, request.orguser, request.explore_warehouse.pk, payload
+    )
+    return api_response(success=True, data=data)
+
+
+@warehouse_router.post("/explore/query", response=ApiResponse[ExploreQueryResult])
+@explore_sql_access
+def post_explore_query(request, payload: ExploreQueryRequest):
+    """Run a single bounded query under the active organization's SQL permission."""
+    data = explore.query(
+        request.explore_reader,
+        request.orguser,
+        request.explore_warehouse,
+        payload.sql,
+        cursor=payload.cursor,
+        offset=payload.offset,
+        page_token=payload.page_token,
+    )
+    return api_response(success=True, data=data)
 
 
 async def _async_csv_chunks(file):
