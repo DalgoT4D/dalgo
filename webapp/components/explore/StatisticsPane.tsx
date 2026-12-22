@@ -434,7 +434,7 @@ function StatisticsRow({
     <>
       <tr
         data-testid={'stats-row-' + name}
-        className={cn(gridRow, 'h-10 cursor-pointer', open && 'bg-teal-50')}
+        className={cn(gridRow, 'h-10 cursor-pointer', open && 'bg-explore-hover')}
         onClick={() => {
           if (window.getSelection()?.isCollapsed !== false) toggle(name);
         }}
@@ -443,8 +443,8 @@ function StatisticsRow({
           scope="row"
           className={cn(
             gridCell,
-            'sticky left-0 z-[1] bg-white px-2 text-left font-medium group-hover:bg-teal-50',
-            open && 'bg-teal-50'
+            'sticky left-0 z-[1] bg-white px-2 text-left font-medium group-hover:bg-explore-hover',
+            open && 'bg-explore-hover'
           )}
         >
           <button
@@ -522,7 +522,10 @@ function StatisticsRow({
       </tr>
       {open && (
         <tr id={detailsId} data-testid={'stats-details-' + name}>
-          <td className="border-b border-primary/20 bg-teal-50 p-0" colSpan={headings.length}>
+          <td
+            className="border-b border-primary/20 bg-explore-detail p-0"
+            colSpan={headings.length}
+          >
             <div className="sticky left-0" style={{ maxWidth: width || undefined }}>
               <ColumnDetails
                 source={source}

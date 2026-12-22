@@ -393,8 +393,10 @@ export function ResultsGrid(props: Props) {
                       scope="row"
                       className={cn(
                         gridCell,
-                        'sticky left-0 z-[3] bg-teal-50 px-1.5 text-right text-xs font-normal text-teal-700 group-hover:bg-teal-100',
-                        selected && 'bg-emerald-100'
+                        'sticky left-0 z-[3] px-1.5 text-right text-xs font-normal text-teal-700',
+                        selected
+                          ? 'bg-explore-selected-gutter'
+                          : 'bg-explore-bar group-hover:bg-explore-header'
                       )}
                     >
                       <button
@@ -431,10 +433,11 @@ export function ResultsGrid(props: Props) {
                         className={cn(
                           gridCell,
                           'truncate py-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-teal-700',
-                          left !== undefined && 'sticky z-[2] bg-white group-hover:bg-teal-50',
+                          left !== undefined &&
+                            'sticky z-[2] bg-white group-hover:bg-explore-hover',
                           edge && frozenBoundary,
                           target && 'bg-emerald-50',
-                          selected && 'bg-emerald-100 group-hover:bg-emerald-100',
+                          selected && 'bg-explore-selected group-hover:bg-explore-selected',
                           focused && 'outline-2 -outline-offset-2 outline-teal-700',
                           (value === null || value === undefined) && 'italic text-teal-700/75'
                         )}

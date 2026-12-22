@@ -72,7 +72,10 @@ export function ExploreWorkspace({ org, tables, showStatistics }: Props) {
 
   return (
     <Tabs value={visibleTab} onValueChange={focusTab} className="min-h-0 flex-1 gap-0">
-      <div ref={list} className="flex h-12 w-full shrink-0 items-center bg-teal-50">
+      <div
+        ref={list}
+        className="flex h-12 w-full shrink-0 items-center bg-explore-bar shadow-[inset_0_-1px_0] shadow-primary/15"
+      >
         <TabsList
           aria-label="Open tables"
           className="h-full min-w-0 flex-1 justify-start overflow-x-auto rounded-none bg-transparent p-0 thin-scrollbar"

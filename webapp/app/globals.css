@@ -657,6 +657,13 @@
   --color-chart-number: var(--chart-number);
   --color-chart-map: var(--chart-map);
   --color-chart-table: var(--chart-table);
+  /* Solid Explore surfaces keep scrolled content hidden behind frozen cells. */
+  --color-explore-header: #e2f4f0;
+  --color-explore-bar: #f1faf8;
+  --color-explore-hover: #f0faf7;
+  --color-explore-detail: #f7fcfb;
+  --color-explore-selected: #e0f5ed;
+  --color-explore-selected-gutter: #d8f2ea;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

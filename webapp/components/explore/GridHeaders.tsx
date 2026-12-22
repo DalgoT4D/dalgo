@@ -59,9 +59,9 @@ function PreviewHeader({
       className={cn(
         gridHeading,
         'relative z-0 pl-1 pr-2 py-0 text-left',
-        left !== undefined && 'sticky z-20 bg-teal-100',
+        left !== undefined && 'sticky z-20',
         item.boundary && frozenBoundary,
-        isDragging && 'z-30 bg-teal-50 shadow-md'
+        isDragging && 'z-30 bg-explore-bar shadow-md'
       )}
       data-frozen={left !== undefined || undefined}
       data-freeze-edge={item.boundary || undefined}
@@ -141,7 +141,7 @@ export const GridHeaders = memo(function GridHeaders({
             data-testid="row-number-header"
             className={cn(
               gridHeading,
-              'sticky left-0 z-30 bg-teal-100 px-1.5 text-right text-xs text-teal-700'
+              'sticky left-0 z-30 px-1.5 text-right text-xs text-teal-700'
             )}
           >
             #

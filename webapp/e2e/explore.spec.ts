@@ -35,20 +35,6 @@ test.beforeEach(async ({ page }) => {
 
 const grid = (page: Page) => page.getByTestId('explore-grid').filter({ visible: true });
 const status = (page: Page) => page.getByTestId('preview-status').filter({ visible: true });
-const expectOpaqueGreenBackground = async (cell: Locator) => {
-  const [red, green, blue, alpha] = await cell.evaluate((element) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 1;
-    canvas.height = 1;
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = getComputedStyle(element).backgroundColor;
-    context.fillRect(0, 0, 1, 1);
-    return [...context.getImageData(0, 0, 1, 1).data];
-  });
-  expect(alpha).toBe(255);
-  expect(green).toBeGreaterThan(red);
-  expect(green).toBeGreaterThan(blue);
-};
 const open = async (page: Page, table: string) => {
   await page.getByTestId(`table-${table}`).click();
   await expect(grid(page)).toBeVisible();
@@ -910,11 +896,13 @@ test('keeps row numbers optional and frozen columns opaque while resizing and hi
   await scroll(page, 32 * 20, 730);
   const bounds = await g.boundingBox();
   await expect.poll(async () => (await region.boundingBox())!.x).toBeCloseTo(bounds!.x, 0);
-  await expectOpaqueGreenBackground(region);
+  // Frozen cells must be fully opaque and match the muted grid palette.
+  await expect(region).toHaveCSS('background-color', 'rgb(226, 244, 240)');
+  await expect(status(page)).toHaveCSS('background-color', 'rgb(241, 250, 248)');
   const first = g.locator('[data-row="23"][data-col="1"]');
   await expect(first).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await first.click();
-  await expectOpaqueGreenBackground(first);
+  await expect(first).toHaveCSS('background-color', 'rgb(224, 245, 237)');
   await expect(first).toHaveCSS('position', 'sticky');
   const handle = region.getByRole('separator');
   await handle.press('ArrowRight');
@@ -1111,9 +1099,18 @@ test('table structure keeps expandable statistics without charts', async ({ page
   });
   await expect(page.getByText('Retry statistics')).toHaveCount(0);
   const table = page.getByRole('table', { name: 'Statistics for training_wide' });
+  await expect(table.getByRole('columnheader').first()).toHaveCSS(
+    'background-color',
+    'rgb(226, 244, 240)'
+  );
   await expect(table.locator('canvas')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('table-structure.png') });
   await row.getByText('boolean').click();
+  await expect(row).toHaveCSS('background-color', 'rgb(240, 250, 247)');
+  await expect(page.getByTestId('stats-details-verified').locator('td')).toHaveCSS(
+    'background-color',
+    'rgb(247, 252, 251)'
+  );
   await expect(page.getByTestId('stats-details-verified').locator('li')).toHaveText([
     'True37550.0%',
     'False37550.0%',
