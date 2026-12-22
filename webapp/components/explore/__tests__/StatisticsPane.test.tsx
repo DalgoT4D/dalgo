@@ -3,6 +3,10 @@ import { render, screen } from '@testing-library/react';
 import { StatisticsPane } from '../StatisticsPane';
 import { mockTableColumnsWithTypes } from './explore-mock-data';
 
+import { TranslatedDataType as Kind } from '@/constants/explore';
+import type { TableStructure } from '@/types/explore';
+import { schemaJson } from '../CopySchemaButton';
+
 // Mock echarts
 jest.mock('echarts/core', () => ({
   use: jest.fn(),
@@ -176,4 +180,72 @@ describe('StatisticsPane loading state', () => {
     // When isLoading is true, the component shows the loading spinner
     expect(screen.getByText('Generating insights')).toBeInTheDocument();
   });
+});
+
+const props = { schema: 'sales', table: 'Orders', org: 'local' };
+const structure: TableStructure = {
+  dialect: 'postgres',
+  schema: props.schema,
+  table: props.table,
+  qualified_name: '"sales"."Orders"',
+  columns: [
+    {
+      name: 'id',
+      data_type: 'bigint',
+      translated_type: Kind.NUMERIC,
+      nullable: false,
+      has_default: true,
+    },
+    { name: 'amount', data_type: 'numeric(14,2)', translated_type: Kind.NUMERIC, nullable: true },
+    {
+      name: 'sku',
+      data_type: 'character varying(20)',
+      translated_type: Kind.STRING,
+      nullable: false,
+    },
+    { name: 'visit', data_type: 'timestamp(3) with time zone', translated_type: Kind.DATETIME },
+    { name: 'tags', data_type: 'text[]', translated_type: null },
+  ],
+  primary_key: ['id', 'sku'],
+  unique_keys: [['sku', 'amount']],
+  foreign_keys: [
+    {
+      columns: ['sku', 'id'],
+      referenced_schema: 'catalog',
+      referenced_table: 'items',
+      referenced_columns: ['code', 'order_id'],
+    },
+  ],
+  constraints_enforced: true,
+};
+
+test('clipboard serialization recursively allow-lists metadata and omits default expressions, values and statistics', () => {
+  const enriched = {
+    ...structure,
+    columns: [
+      {
+        name: 'events',
+        data_type: 'ARRAY<RECORD>',
+        translated_type: null as Kind | null,
+        sample: 'sensitive row',
+        fields: [
+          {
+            name: 'code',
+            data_type: 'STRING(20)',
+            nullable: true,
+            has_default: true,
+            default_value_expression: 'sensitive default',
+          },
+        ],
+      },
+    ],
+    foreign_keys: structure.foreign_keys?.map((key) => ({ ...key, notes: 'sensitive comments' })),
+    charts: ['sensitive values'],
+    rows: [{ id: 'sensitive row' }],
+  };
+  const text = schemaJson(enriched);
+  expect(text).not.toMatch(/translated_type|sensitive|charts|default_value_expression|sample/);
+  expect(JSON.parse(text).columns[0].fields).toEqual([
+    { name: 'code', data_type: 'STRING(20)', nullable: true, has_default: true },
+  ]);
 });

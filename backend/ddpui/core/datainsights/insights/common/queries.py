@@ -50,7 +50,9 @@ class BaseDataStats(ColInsight):
             )
 
             # distinct count
-            if col.translated_type == TranslateColDataType.JSON and self.wtype == "bigquery":
+            if col.translated_type == TranslateColDataType.JSON and (
+                self.wtype == "bigquery" or col.data_type.lower() == "json"
+            ):
                 query = query.add_column(literal(None).label(f"countDistinct__{col.name}"))
             else:
                 query = query.add_column(

@@ -6,7 +6,6 @@ from io import StringIO
 from tempfile import TemporaryFile
 import sqlparse
 from sqlparse.tokens import Keyword, Number, Token
-import uuid
 import sqlalchemy
 from ninja import Router
 from ninja.errors import HttpError
@@ -21,16 +20,18 @@ from ddpui.core.explore import service as explore
 from ddpui.core.explore.access import (
     explore_access,
     explore_sql_access,
+    issue_insights_id,
     warehouse_access,
 )
+from ddpui.core.explore.preview import require_column
+from ddpui.core.explore.structure import table_structure
 from ddpui.utils.response_wrapper import ApiResponse, api_response
 from ddpui.core.warehousefunctions import get_warehouse_data, fetch_warehouse_tables
 from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.models.org import OrgWarehouse
 from ddpui.models.org_user import OrgUser
-from ddpui.models.tasks import TaskProgressHashPrefix
+from ddpui.core.datainsights.progress import InsightsProgress
 from ddpui.utils.custom_logger import CustomLogger
-from ddpui.utils.taskprogress import TaskProgress
 from ddpui.utils.singletaskprogress import SingleTaskProgress
 from ddpui.auth import has_permission
 
@@ -61,6 +62,13 @@ from ddpui.utils.redis_client import RedisClient
 
 warehouse_router = Router()
 logger = CustomLogger("ddpui")
+
+
+@warehouse_router.get("/explore/structure")
+@explore_access
+def get_explore_structure(request, schema_name: str, table_name: str):
+    """Describe an accessible table without reading any of its data."""
+    return table_structure(request.explore_reader, schema_name, table_name)
 
 
 @warehouse_router.post("/explore/preview", response=ApiResponse[ExploreResult])
@@ -345,10 +353,14 @@ def post_data_insights(request, payload: RequestorColumnSchema):
     if not org_warehouse:
         raise HttpError(404, "Please set up your warehouse first")
 
-    try:
-        task_id = str(uuid.uuid4())
+    if request.explore_reader:
+        columns = request.explore_reader.columns(payload.db_schema, payload.db_table)
+        require_column(columns, payload.column_name)
 
-        taskprogress = TaskProgress(task_id, TaskProgressHashPrefix.DATAINSIGHTS)
+    try:
+        task_id = issue_insights_id(orguser)
+
+        taskprogress = InsightsProgress(task_id)
         taskprogress.add(
             {
                 "message": "Fetching insights",
@@ -357,7 +369,9 @@ def post_data_insights(request, payload: RequestorColumnSchema):
             }
         )
 
-        poll_for_column_insights.delay(org_warehouse.id, payload.model_dump(), task_id)
+        poll_for_column_insights.delay(
+            org_warehouse.id, payload.model_dump(), task_id, use_reader=bool(request.explore_reader)
+        )
 
         return {"task_id": task_id}
     except Exception as err:

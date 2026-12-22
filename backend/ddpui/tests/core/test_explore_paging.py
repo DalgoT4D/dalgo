@@ -1,10 +1,15 @@
 """Integration tests for the actual PostgreSQL catalog, cursor and paging code."""
 
+import os
+import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import StringIO
+from pathlib import Path
+from statistics import median
+from time import perf_counter
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -12,9 +17,12 @@ from django.db import connection, transaction
 from pydantic import ValidationError
 
 from ddpui.core.explore import service
+from ddpui.core.datainsights.generate_result import _reader_insights
 from ddpui.core.explore.errors import ExploreError
+from ddpui.core.explore.preview import compile_preview
 from ddpui.core.explore.readers import PostgresReader
-from ddpui.schemas.warehouse_api_schemas import ExplorePreviewRequest
+from ddpui.core.explore.structure import table_structure
+from ddpui.schemas.warehouse_api_schemas import ExplorePreviewRequest, RequestorColumnSchema
 
 pytestmark = pytest.mark.django_db
 MEMBER = SimpleNamespace(id=2, pk=2, user_id=1, org_id=3)
@@ -51,6 +59,104 @@ def warehouse(settings):
             return service.preview(reader, MEMBER, WAREHOUSE.pk, request)
 
         yield schema, db, reader, fetch
+
+
+def test_structure_reports_declared_keys_in_order_and_omits_values(warehouse):
+    schema, db, reader, _ = warehouse
+    db.execute(f"CREATE TABLE {schema}.parents (a int, b int, PRIMARY KEY (b, a))")
+    db.execute(
+        f"""CREATE TABLE {schema}."Order items" (
+            id int GENERATED ALWAYS AS IDENTITY,
+            label varchar(20) DEFAULT 'private literal', price numeric(8,2),
+            a int, b int, seen_at timestamp(3) with time zone, tags text[], PRIMARY KEY (a, id),
+            FOREIGN KEY (b, a) REFERENCES {schema}.parents (b, a))"""
+    )
+    db.execute(f'CREATE UNIQUE INDEX ON {schema}."Order items" (b, label) INCLUDE (price)')
+    db.execute(f'CREATE UNIQUE INDEX ON {schema}."Order items" (id) WHERE id > 1')
+    db.execute(f'CREATE UNIQUE INDEX ON {schema}."Order items" (lower(label))')
+    data = table_structure(reader, schema, "Order items")
+    assert data["qualified_name"] == f'"{schema}"."Order items"'
+    assert data["primary_key"] == ["a", "id"]
+    assert data["unique_keys"] == [["b", "label"]]
+    assert data["foreign_keys"] == [
+        {
+            "columns": ["b", "a"],
+            "referenced_schema": schema,
+            "referenced_table": "parents",
+            "referenced_columns": ["b", "a"],
+        }
+    ]
+    cols = data["columns"]
+    assert [c["name"] for c in cols] == ["id", "label", "price", "a", "b", "seen_at", "tags"]
+    assert cols[0]["has_default"] and not cols[0]["nullable"]
+    assert cols[1]["nullable"] and cols[1]["has_default"]
+    assert cols[1]["data_type"] == "character varying(20)"
+    assert cols[2]["data_type"] == "numeric(8,2)" and cols[2]["translated_type"] == "Numeric"
+    assert cols[5]["data_type"] == "timestamp(3) with time zone"
+    assert cols[5]["translated_type"] == "Datetime"
+    assert cols[-1]["data_type"] == "text[]"
+    assert cols[-1]["translated_type"] is None
+    assert "private literal" not in json.dumps(data)
+    assert table_structure(reader, schema, "events_view")["primary_key"] == []
+    db.execute(f"CREATE UNIQUE INDEX ON {schema}.events (n)")
+    info = table_structure(reader, schema, "events")
+    assert info["primary_key"] == [] and info["unique_keys"] == [["n"]]
+    with pytest.raises(ExploreError) as exc:
+        table_structure(reader, "pg_catalog", "pg_class")
+    assert exc.value.status == 403
+
+
+def _label_stats(schema, reader):
+    client = Mock()
+    client.engine = None
+    client.get_wtype.return_value = "postgres"
+    module = "ddpui.core.datainsights.generate_result"
+    with patch(f"{module}.retrieve_warehouse_credentials"), patch(
+        f"{module}.get_reader", return_value=reader
+    ), patch(f"{module}.WarehouseFactory.connect", return_value=client):
+        return _reader_insights(
+            SimpleNamespace(wtype="postgres", org=Mock()),
+            RequestorColumnSchema(db_schema=schema, db_table="labels", column_name="category"),
+        )
+
+
+def test_structure_statistics_separate_real_categories_from_nulls(warehouse):
+    schema, db, reader, _ = warehouse
+    db.execute(f"CREATE TABLE {schema}.labels (category text, ignored uuid[])")
+    db.execute(
+        f"""INSERT INTO {schema}.labels (category)
+        VALUES ('other'), ('other'), ('other'), ('one'), ('two'), ('three'), ('four'),
+               ('five'), ('six'), (NULL), (NULL)"""
+    )
+    results = _label_stats(schema, reader)
+    assert results["count"] == 11 and results["countNull"] == 2
+    assert results["countDistinct"] == 7
+    values = results["charts"][0]["data"]
+    assert len(values) == 5 and values[0] == {"category": "other", "count": 3}
+
+
+def test_statistics_dont_sort_all_unique_text_or_cache_it(warehouse):
+    schema, db, reader, _ = warehouse
+    db.execute(f"CREATE TABLE {schema}.labels (category text)")
+    db.execute(f"INSERT INTO {schema}.labels VALUES ('one'), ('two'), (NULL)")
+    with patch("ddpui.core.datainsights.generate_result.StringDistribution.top_values_sql") as top:
+        results = _label_stats(schema, reader)
+    top.assert_not_called()
+    assert results["countDistinct"] == 2
+    assert results["charts"][0]["data"] == []
+
+
+def test_statistics_shorten_labels_after_grouping_by_the_complete_value(warehouse):
+    schema, db, reader, _ = warehouse
+    db.execute(f"CREATE TABLE {schema}.labels (category text)")
+    db.execute(
+        f"""INSERT INTO {schema}.labels
+        SELECT repeat('x', 10000) || suffix FROM (VALUES ('a'), ('a'), ('b')) s(suffix)"""
+    )
+    results = _label_stats(schema, reader)
+    values = results["charts"][0]["data"]
+    assert [item["count"] for item in values] == [2, 1]
+    assert all(item["category"] == "x" * 256 + "…" for item in values)
 
 
 def test_catalog_chooses_only_proven_keys(warehouse):
@@ -342,3 +448,72 @@ def test_single_cursor_table_csv_includes_header_even_when_empty(warehouse):
 def test_invalid_jump_is_rejected(params):
     with pytest.raises(ValidationError):
         ExplorePreviewRequest(schema="demo", table="events", **params)
+
+
+@pytest.mark.skipif(not os.getenv("EXPLORE_BENCH_ROWS"), reason="Opt-in large PostgreSQL fixture")
+def test_scale_timings(warehouse, settings):
+    """Compare real reads in one rollback-only pytest connection, without HTTP."""
+    schema, db, reader, fetch = warehouse
+    settings.EXPLORE_PREVIEW_BATCH_SIZE = 300
+    count = int(os.environ["EXPLORE_BENCH_ROWS"])
+    assert 10000 <= count <= 5000000
+    fixture = Path(__file__).resolve().parents[4] / "webapp/e2e/fixtures/explore.sql"
+    wide = (
+        fixture.read_text()
+        .split("CREATE TABLE explore_demo.training_wide AS\n", 1)[1]
+        .split(";", 1)[0]
+    )
+    wide = wide.replace("generate_series(1, 750)", f"generate_series(1, {count})")
+    wide = wide.replace("lpad(id::text, 3,", "lpad(id::text, 7,")
+    db.execute(f"CREATE UNLOGGED TABLE {schema}.wide AS {wide}")
+    db.execute(f"ANALYZE {schema}.wide")
+    db.execute(f"CREATE VIEW {schema}.wide_view AS SELECT * FROM {schema}.wide")
+    offset = count * 9 // 10
+
+    def timed(label, run):
+        samples = []
+        for _ in range(3):
+            start = perf_counter()
+            result = run()
+            samples.append(1000 * (perf_counter() - start))
+        print(f"Explore {count:,} {label}: {median(samples):.2f} ms", flush=True)
+        return result
+
+    def check(table, mode):
+        first = timed(mode + " first", lambda: fetch(table))
+        assert first.rows[0][0] == 1
+        jump = timed(mode + " jump 90%", lambda: fetch(table, offset=offset))
+        assert jump.rows[0][0] == offset + 1
+        following = timed(mode + " next", lambda: fetch(table, cursor=jump.next_cursor))
+        assert following.rows[0][0] == offset + 301
+        previous = timed(mode + " previous", lambda: fetch(table, cursor=following.previous_cursor))
+        assert previous.rows == jump.rows
+
+    metadata = timed("heap structure", lambda: table_structure(reader, schema, "wide"))
+    assert metadata["primary_key"] == [] and len(metadata["columns"]) == 15
+    check("wide", "heap")
+    check("wide_view", "view")
+    options = dict(filters=[dict(column="region", operator="eq", value="North")])
+    filtered = fetch("wide", offset=offset // 4, **options)
+    after = timed(
+        "heap filtered next", lambda: fetch("wide", cursor=filtered.next_cursor, **options)
+    )
+    assert after.rows[0][0] == filtered.rows[-1][0] + 4
+    assert fetch("wide", cursor=after.previous_cursor, **options).rows == filtered.rows
+    order = [dict(column="status", direction="asc"), dict(column="id", direction="desc")]
+    sorted_page = timed("heap stacked sort", lambda: fetch("wide", sorts=order))
+    following = timed(
+        "heap stacked next", lambda: fetch("wide", sorts=order, cursor=sorted_page.next_cursor)
+    )
+    assert sorted_page.rows[-1][0] - following.rows[0][0] == 3
+    assert fetch("wide", sorts=order, cursor=following.previous_cursor).rows == sorted_page.rows
+    assert timed("count", lambda: service.table_count(reader, schema, "wide")) == count
+    db.execute(f"ALTER TABLE {schema}.wide ADD PRIMARY KEY (id)")
+    metadata = timed("primary structure", lambda: table_structure(reader, schema, "wide"))
+    assert metadata["primary_key"] == ["id"]
+    check("wide", "primary")
+    payload = ExplorePreviewRequest(schema=schema, table="wide_view")
+    columns = reader.columns(schema, "wide_view")
+    sql, params = compile_preview(payload, columns, "postgres", 301, 0)
+    legacy = timed("old view first (SQL only)", lambda: reader.execute(sql, params))
+    assert len(legacy.rows) == 301

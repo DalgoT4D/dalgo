@@ -9,6 +9,7 @@ import type {
   WarehouseTable,
   TableColumn,
   TableColumnWithType,
+  TableStructure,
   MetricsRequest,
 } from '@/types/explore';
 
@@ -162,6 +163,24 @@ export function useTableColumnTypes(schema: string | null, table: string | null)
   });
 }
 
+// The Explore reader only returns catalog metadata. Legacy orgs still use their
+// existing column endpoint, which doesn't expose keys or a qualified SQL name.
+export function useTableStructure(schema: string, table: string, org?: string) {
+  const params = new URLSearchParams({ schema_name: schema, table_name: table });
+  const url = org
+    ? '/api/warehouse/explore/structure?' + params
+    : `/api/warehouse/v1/table_data/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`;
+  return useSWR<TableStructure>(
+    [url, org],
+    async ([path]) => {
+      if (org) return apiGet(path, { expectedOrg: org });
+      const columns: TableColumnWithType[] = await apiGet(path);
+      return { schema, table, columns };
+    },
+    { revalidateOnFocus: false, shouldRetryOnError: false }
+  );
+}
+
 // Fetch table data (paginated)
 export function useTableData(
   schema: string | null,
@@ -218,29 +237,41 @@ export async function downloadTableCSV(schema: string, table: string): Promise<v
 }
 
 // Request statistics calculation (returns task_id)
-export async function requestTableMetrics(params: MetricsRequest): Promise<{ task_id: string }> {
-  return apiPost('/api/warehouse/insights/metrics/', params);
+export async function requestTableMetrics(
+  params: MetricsRequest,
+  org?: string
+): Promise<{ task_id: string }> {
+  return apiPost('/api/warehouse/insights/metrics/', params, { expectedOrg: org });
 }
 
 // Poll task status
-export function useTaskStatus(taskId: string | null, options?: { refreshInterval?: number }) {
+export function useTaskStatus(
+  taskId: string | null,
+  options?: { refreshInterval?: number; org?: string }
+) {
   const url = taskId ? `/api/tasks/${taskId}?hashkey=data-insights` : null;
 
-  return useSWR<{ progress: Array<{ status: string; results?: unknown }> }>(url, apiGet, {
-    refreshInterval: (data) => {
-      if (!data) return options?.refreshInterval ?? 5000;
-      const latest = data.progress?.[data.progress.length - 1];
-      if (
-        latest?.status === 'completed' ||
-        latest?.status === 'failed' ||
-        latest?.status === 'error'
-      ) {
-        return 0; // Stop polling
-      }
-      return options?.refreshInterval ?? 5000;
-    },
-    revalidateOnFocus: false,
-  });
+  return useSWR<{ progress: Array<{ status: string; results?: unknown }> }>(
+    url,
+    (path: string) => apiGet(path, { expectedOrg: options?.org }),
+    {
+      refreshInterval: (data) => {
+        if (!data) return options?.refreshInterval ?? 5000;
+        const latest = data.progress?.[data.progress.length - 1];
+        if (
+          latest?.status === 'completed' ||
+          latest?.status === 'failed' ||
+          latest?.status === 'error'
+        ) {
+          return 0; // Stop polling
+        }
+        return options?.refreshInterval ?? 5000;
+      },
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    }
+  );
 }
 
 // Sync warehouse tables (trigger refresh)

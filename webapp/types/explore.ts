@@ -18,9 +18,34 @@ export interface TableColumn {
   data_type: string;
 }
 
-export interface TableColumnWithType {
+export interface SchemaField {
   name: string;
-  translated_type: TranslatedDataType;
+  data_type: string;
+  nullable?: boolean;
+  has_default?: boolean;
+  fields?: SchemaField[];
+}
+
+export interface TableColumnWithType extends SchemaField {
+  translated_type: TranslatedDataType | null;
+}
+
+export interface TableStructure {
+  schema: string;
+  table: string;
+  dialect?: WarehouseTable['warehouse_dialect'];
+  qualified_name?: string;
+  columns: TableColumnWithType[];
+  // Legacy warehouses do not report constraints. An empty list means none were found.
+  primary_key?: string[];
+  unique_keys?: string[][];
+  foreign_keys?: {
+    columns: string[];
+    referenced_schema: string;
+    referenced_table: string;
+    referenced_columns: string[];
+  }[];
+  constraints_enforced?: boolean;
 }
 
 export interface PreviewTableData {

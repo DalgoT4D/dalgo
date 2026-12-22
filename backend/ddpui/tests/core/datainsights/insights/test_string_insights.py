@@ -254,3 +254,9 @@ def test_string_length_stats_query_uniqueness_of_query_id(
 # def test_data_stats_query_generate_sql():
 #     """TODO"""
 #     pass
+
+
+def test_unique_string_lengths_have_no_modes(string_length_stats_query):
+    query = string_length_stats_query
+    result = query.parse_results([{"mean": 2, "median": 2, "mode": None, "other_modes": None}])
+    assert result[query.columns[0].name]["other_modes"] == []

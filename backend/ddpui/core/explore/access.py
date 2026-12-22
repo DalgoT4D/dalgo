@@ -2,12 +2,15 @@
 
 from functools import wraps
 from time import monotonic
+from uuid import uuid4
 
+from django.core import signing
 from google.api_core import exceptions as google_errors
 
 from ninja.errors import HttpError
 
 from ddpui.auth import has_permission
+from ddpui.core.datainsights.progress import INSIGHTS_TTL
 from ddpui.core.explore.errors import ACCESS_DENIED, QUERY_TIMEOUT, ExploreError
 from ddpui.core.explore.readers import get_reader
 from ddpui.models.org import OrgWarehouse
@@ -101,3 +104,21 @@ def explore_access(view, *, sql_required=False):
 def explore_sql_access(view):
     """Require the SQL permission before connecting to the warehouse."""
     return explore_access(view, sql_required=True)
+
+
+def _task_salt(membership):
+    return f"ddpui.explore.insights.{membership.org_id}.{membership.user_id}.{membership.pk}"
+
+
+def issue_insights_id(membership: OrgUser) -> str:
+    return signing.dumps(uuid4().hex, salt=_task_salt(membership))
+
+
+def check_insights_access(membership: OrgUser, task_id: str):
+    if can_explore(membership):
+        try:
+            signing.loads(task_id, salt=_task_salt(membership), max_age=INSIGHTS_TTL)
+            return
+        except signing.BadSignature:
+            pass
+    raise HttpError(403, "This statistics request is unavailable or has expired.")

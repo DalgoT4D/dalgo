@@ -121,12 +121,13 @@ def test_data_insights_taskprogress_creation_failed(orguser, data_insights_paylo
 
     OrgWarehouse.objects.create(org=orguser.org, name="fake-warehouse-name")
 
-    with patch("ddpui.api.warehouse_api.TaskProgress.__init__") as MockTaskProgress:
-        MockTaskProgress.side_effect = HttpError(500, "Redis is offline")
+    with patch(
+        "ddpui.api.warehouse_api.InsightsProgress.add",
+        side_effect=HttpError(500, "Redis is offline"),
+    ):
         request = mock_request(orguser)
         with pytest.raises(HttpError) as exc:
             post_data_insights(request, data_insights_payload)
-            MockTaskProgress.objects.create.assert_called_once()
         assert exc.value.status_code == 500
         assert str(exc.value) == "Redis is offline"
 
@@ -134,18 +135,19 @@ def test_data_insights_taskprogress_creation_failed(orguser, data_insights_paylo
 def test_data_insights_success_submitting_to_celery(orguser, data_insights_payload):
     """Test case to handle success in submitting the task to celery"""
 
-    OrgWarehouse.objects.create(org=orguser.org, name="fake-warehouse-name")
+    warehouse = OrgWarehouse.objects.create(org=orguser.org, name="fake-warehouse-name")
 
-    with patch(
-        "ddpui.api.warehouse_api.TaskProgress.__init__", return_value=None
-    ) as MockTaskProgress, patch(
-        "ddpui.api.warehouse_api.TaskProgress.add", return_value=None
-    ) as MockTaskProgressAdd:
+    with patch("ddpui.api.warehouse_api.InsightsProgress") as progress, patch(
+        "ddpui.api.warehouse_api.poll_for_column_insights.delay"
+    ) as enqueue:
         request = mock_request(orguser)
         response = post_data_insights(request, data_insights_payload)
-        MockTaskProgress.assert_called_once()
-        MockTaskProgressAdd.assert_called_once()
-        assert "task_id" in response
+        task_id = response["task_id"]
+        progress.assert_called_once_with(task_id)
+        progress.return_value.add.assert_called_once()
+        enqueue.assert_called_once_with(
+            warehouse.id, data_insights_payload.model_dump(), task_id, use_reader=False
+        )
 
 
 def test_download_warehouse_data_without_warehouse(orguser):

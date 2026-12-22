@@ -18,7 +18,9 @@ import pytest
 from ninja.errors import HttpError
 from ninja.testing import TestClient as NinjaClient
 
-from ddpui.api import warehouse_api
+from ddpui.api import warehouse_api, task_api
+from ddpui.core.datainsights.progress import InsightsProgress, INSIGHTS_TTL
+from ddpui.core.explore.access import issue_insights_id
 from ddpui.core.explore.errors import ExploreError
 from ddpui.core.explore.readers import Column, PostgresReader, Result
 from ddpui.core.explore.service import _export_signer, preview
@@ -63,6 +65,7 @@ def test_explore_and_row_access_grants_are_independent(
 @pytest.mark.parametrize(
     "view,args",
     [
+        (warehouse_api.get_explore_structure, ("public", "orders")),
         (warehouse_api.post_explore_preview, (None,)),
         (warehouse_api.post_explore_query, (None,)),
         (warehouse_api.post_explore_query_download, (None,)),
@@ -361,6 +364,9 @@ def test_authorized_roles_use_org_reader(enabled, orguser, role):
     orguser.new_role = Role.objects.get(slug=role)
     request = active_request(orguser)
     assert warehouse_api.get_schema(request) == ["pg_temp"]
+    with patch.object(warehouse_api, "table_structure", return_value={"columns": []}) as read:
+        assert warehouse_api.get_explore_structure(request, "public", "orders") == {"columns": []}
+        read.assert_called_once_with(factory.return_value, "public", "orders")
     assert len(fetch(request)["rows"]) == 300
     assert run_sql(request, "SELECT count(*) FROM pg_temp.explore_fixture")["rows"] == [[750]]
     factory.assert_called_with(warehouse)
@@ -402,6 +408,12 @@ def test_shared_warehouse_endpoint_keeps_legacy_headerless_contract(enabled, org
     ):
         assert warehouse_api.get_schema(request) == ["public"]
         open_connection.assert_not_called()
+
+
+def test_structure_requires_warehouse(orguser):
+    with pytest.raises(HttpError) as exc:
+        warehouse_api.get_explore_structure(active_request(orguser), "public", "orders")
+    assert exc.value.status_code == 404
 
 
 def test_window_with_ties_and_sort_on_full_table(enabled, orguser):
@@ -820,3 +832,39 @@ def test_warehouse_credentials_required(orguser):
         with pytest.raises(HttpError, match="Warehouse connection is unavailable") as exc:
             fetch(active_request(orguser))
     assert exc.value.status_code == 503
+
+
+def test_statistics_progress_expires_per_task():
+    assert warehouse_api.poll_for_column_insights.ignore_result
+    with patch("ddpui.core.datainsights.progress.RedisClient.get_instance") as client:
+        redis = client.return_value
+        pipe = redis.pipeline.return_value.__enter__.return_value
+        first = InsightsProgress("first")
+        second = InsightsProgress("second")
+        for task in [first, second]:
+            task.add({"status": "fetching"})
+            pipe.rpush.assert_called_with(task.key, '{"status": "fetching"}')
+            pipe.expire.assert_called_with(task.key, INSIGHTS_TTL)
+        assert first.key != second.key
+        assert pipe.execute.call_count == 2
+        redis.lrange.return_value = [b'{"status":"fetching"}', b'{"status":"completed"}']
+        assert first.fetch()[-1]["status"] == "completed"
+        redis.lrange.assert_called_once_with(first.key, 0, -1)
+
+
+def test_stats_task_scoped_to_active_membership(orguser, nonadminorguser):
+    task = issue_insights_id(orguser)
+    with patch(
+        "ddpui.api.task_api.InsightsProgress.fetch", return_value=[{"status": "completed"}]
+    ) as lookup:
+        request = active_request(orguser)
+        assert task_api.get_task(request, task, "data-insights")["progress"]
+        for other in (nonadminorguser, copy(orguser)):
+            if other == orguser:
+                other.pk += 1
+            request = active_request(other)
+            request.permissions = ["can_view_task_progress"]
+            with pytest.raises(HttpError) as exc:
+                task_api.get_task(request, task, "data-insights")
+            assert exc.value.status_code == 403
+        lookup.assert_called_once()

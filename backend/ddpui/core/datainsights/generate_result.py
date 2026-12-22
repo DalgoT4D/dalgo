@@ -2,18 +2,27 @@ import time
 import json
 from datetime import datetime
 from redis.lock import Lock
-from channels.generic.websocket import WebsocketConsumer
+from ninja.errors import HttpError
+
+from ddpui.core.explore.access import check_insights_access
+from ddpui.utils.secretsmanager import retrieve_warehouse_credentials
+from ddpui.core.explore.preview import require_column
+from ddpui.core.explore.readers import get_reader
+from ddpui.core.explore.structure import metric_type
+from ddpui.websockets import BaseConsumer
 
 from ddpui.celery import app
 from ddpui.core.datainsights.insights.insight_interface import ColInsight
 from ddpui.core.datainsights.insights.insight_factory import InsightsFactory
 from ddpui.core.datainsights.insights.common.base_insights import BaseInsights
+from ddpui.core.datainsights.insights.string_type.queries import (
+    DistributionChart as StringDistribution,
+)
 from ddpui.utils.warehouse.client.warehouse_interface import Warehouse
 from ddpui.utils.warehouse.client.warehouse_factory import WarehouseFactory
 from ddpui.models.org import Org, OrgWarehouse
-from ddpui.utils.taskprogress import TaskProgress
+from ddpui.core.datainsights.progress import InsightsProgress
 from ddpui.schemas.warehouse_api_schemas import RequestorColumnSchema
-from ddpui.models.tasks import TaskProgressHashPrefix
 from ddpui.utils.redis_client import RedisClient
 from ddpui.utils.custom_logger import CustomLogger
 from ddpui.utils import secretsmanager
@@ -22,88 +31,102 @@ from ddpui.utils import secretsmanager
 logger = CustomLogger("ddpui")
 
 
-class DataInsightsConsumer(WebsocketConsumer):
-    def connect(self):
-        logger.info("Trying to establish connection")
-        self.accept()
-        self.scope["user"] = "ishan"
+class DataInsightsConsumer(BaseConsumer):
+    """Only the initiating membership may poll or receive column statistics."""
 
     def websocket_receive(self, message):
-        logger.info("Recieved the message from client")
-        # payload = message["text"]
-        # self.send(payload)
-        payload = json.loads(message["text"])
-        task_id = payload.get("task_id")
-
-        if task_id:
-            logger.info("Starting to poll for the celery task")
-            result = TaskProgress.fetch(
-                task_id=task_id, hashkey=TaskProgressHashPrefix.DATAINSIGHTS
-            )
-            if result:
-                result = result[-1]
-                while (
-                    result
-                    and "status" in result
-                    and result["status"]
-                    not in [
-                        GenerateResult.RESULT_STATUS_COMPLETED,
-                        GenerateResult.RESULT_STATUS_ERROR,
-                    ]
-                ):
-                    time.sleep(5)
-                    result = TaskProgress.fetch(
-                        task_id=task_id, hashkey=TaskProgressHashPrefix.DATAINSIGHTS
-                    )[-1]
+        task_id = json.loads(message["text"]).get("task_id")
+        if not task_id or not getattr(self, "orguser", None):
+            self.close(code=4403)
+            return
+        while True:
+            try:
+                self.orguser.refresh_from_db()
+                check_insights_access(self.orguser, task_id)
+            except (HttpError, self.orguser.DoesNotExist):
+                self.close(code=4403)
+                return
+            progress = InsightsProgress(task_id).fetch()
+            if not progress:
+                self.send(
+                    json.dumps({"status": "failed", "message": "task id not found", "body": {}})
+                )
+                return
+            result = progress[-1]
+            if result.get("status") != GenerateResult.RESULT_STATUS_FETCHING:
+                success = result.get("status") == GenerateResult.RESULT_STATUS_COMPLETED
                 self.send(
                     json.dumps(
                         {
-                            "status": "success",
-                            "message": "success",
-                            "body": result["results"],
+                            "status": "success" if success else "failed",
+                            "message": "success" if success else "Statistics unavailable",
+                            "body": result["results"] if success else {},
                         }
                     )
                 )
-            else:
-                self.send(
-                    json.dumps(
-                        {
-                            "status": "failed",
-                            "message": "task id not found",
-                            "body": {},
-                        }
-                    )
-                )
+                return
+            time.sleep(5)
 
+
+def _reader_insights(warehouse, request):
+    """Compute fresh statistics without consulting or populating the writer's cache."""
+    credentials = retrieve_warehouse_credentials(warehouse)
+    reader = get_reader(warehouse, credentials)
+    field = require_column(reader.columns(request.db_schema, request.db_table), request.column_name)
+    kind = metric_type(field.data_type)
+    if kind is None:
+        raise ValueError("Unsupported statistics type")
+    client = WarehouseFactory.connect(credentials, wtype=warehouse.wtype)
+    # Explore requests one field at a time. Computing the common aggregates for
+    # the entire table on every request made wide tables quadratic in width.
+    queries = GenerateResult.queries_to_execute(
+        warehouse.org,
+        client,
+        request,
+        columns=[{"name": field.name, "data_type": field.data_type, "translated_type": kind}],
+    )
+    merged = {}
+    for query in queries:
+        if isinstance(query, StringDistribution):
+            stats = merged.get(field.name, {})
+            distinct = stats.get("countDistinct")
+            # The UI shows “all values distinct” here. Grouping and sorting
+            # every unique text value would do a second scan for unused data.
+            if (
+                distinct is not None
+                and distinct > 1
+                and distinct == stats["count"] - stats["countNull"]
+            ):
+                merged = GenerateResult.merge_results(merged, query.parse_results([]))
+                continue
+            sql = query.top_values_sql()
         else:
-            self.send(
-                json.dumps({"status": "failed", "message": "task id not provided", "body": {}})
-            )
+            sql = query.generate_sql()
+        stmt = sql.compile(bind=client.engine, compile_kwargs={"literal_binds": True})
+        result = reader.execute(str(stmt))
+        names = [field.name for field in result.columns]
+        parsed = query.parse_results([dict(zip(names, row)) for row in result.rows])
+        merged = GenerateResult.merge_results(merged, parsed)
+    final = merged.get(request.column_name, {})
+    if not GenerateResult.validate_results(queries, final):
+        raise ValueError("Partial data fetched")
+    return final
 
 
-@app.task(bind=True)
+# Callers poll InsightsProgress using the signed request ID. The task returns
+# no value and nobody consumes a second copy of its status in Celery's backend.
+@app.task(ignore_result=True)
 def poll_for_column_insights(
-    self,
     org_warehouse_id: str,
     requestor_col: dict,
     task_id: str,
+    use_reader: bool = False,
 ):
-    """
-    This will help frontend fetch insights for the column provided
-    Poll for queries to be run
-    Wait for results
-    Return results if all queries are completed; else return a status of error
-    """
+    """Calculate one column's statistics and publish its final progress event."""
     requestor_col: RequestorColumnSchema = RequestorColumnSchema.model_validate(requestor_col)
 
-    taskprogress = TaskProgress(task_id, TaskProgressHashPrefix.DATAINSIGHTS, 10 * 60)
-    taskprogress.add(
-        {
-            "message": "Fetching insights",
-            "status": GenerateResult.RESULT_STATUS_FETCHING,
-            "results": [],
-        }
-    )
+    # The API wrote the initial event before enqueueing this job.
+    taskprogress = InsightsProgress(task_id)
 
     org_warehouse = OrgWarehouse.objects.filter(id=org_warehouse_id).first()
 
@@ -119,6 +142,16 @@ def poll_for_column_insights(
         return
 
     try:
+        if use_reader:
+            result = _reader_insights(org_warehouse, requestor_col)
+            taskprogress.add(
+                {
+                    "message": "Fetched results",
+                    "status": GenerateResult.RESULT_STATUS_COMPLETED,
+                    "results": result,
+                }
+            )
+            return
         # if the lock is not acquire, then acquire a lock and run the queries for this column
         credentials = secretsmanager.retrieve_warehouse_credentials(org_warehouse)
 
@@ -206,7 +239,7 @@ def poll_for_column_insights(
                 }
             )
     except Exception as err:
-        logger.error(err)
+        logger.error(f"Statistics failed: {type(err).__name__}")
         taskprogress.add(
             {
                 "message": "Error while fetching insights",
@@ -473,15 +506,19 @@ class GenerateResult:
         org: Org,
         wclient: Warehouse,
         requestor_col: RequestorColumnSchema,
+        *,
+        columns: list[dict] | None = None,
     ) -> list[ColInsight]:
         db_schema = requestor_col.db_schema
         db_table = requestor_col.db_table
         column_name = requestor_col.column_name
 
+        if columns is None:
+            columns = wclient.get_table_columns(db_schema, db_table)
         execute_queries: list[ColInsight] = []
         if not requestor_col.filter:
             base_insights = BaseInsights(
-                wclient.get_table_columns(db_schema, db_table),
+                columns,
                 db_table,
                 db_schema,
                 requestor_col.filter,
@@ -490,11 +527,7 @@ class GenerateResult:
             for common_query in base_insights.insights:
                 execute_queries.append(common_query)
 
-        column_configs = [
-            col
-            for col in wclient.get_table_columns(db_schema, db_table)
-            if col["name"] == column_name
-        ]
+        column_configs = [col for col in columns if col["name"] == column_name]
         if len(column_configs) == 0:
             raise ValueError("Couldnt find the column in the table")
 
