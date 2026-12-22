@@ -125,6 +125,8 @@ def test_fingerprint_is_order_independent_but_type_scoped():
 
     assert same == reordered
     assert same != other_wtype
+    # Bind the warehouse type to the digest as well as the human-readable prefix.
+    assert same.split(":", 1)[1] != other_wtype.split(":", 1)[1]
 
 
 def test_fingerprint_is_scoped_to_the_registry(monkeypatch):

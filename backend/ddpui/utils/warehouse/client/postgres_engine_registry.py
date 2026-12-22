@@ -13,7 +13,6 @@ TODO: add an LRU cap if cached engines ever approach the process fd limit. Idle
 engines are disposed (sockets closed) but their entries are never removed.
 """
 
-import hmac
 import json
 import os
 import secrets
@@ -21,6 +20,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from django.utils.crypto import salted_hmac
 from sqlalchemy.engine import Engine
 
 from ddpui.utils.custom_logger import CustomLogger
@@ -102,8 +102,10 @@ def fingerprint(wtype: str, creds: dict) -> str:
     differ only by database, and credential rotation must select a new pool.
     Compute the keyed fingerprint before a client normalises sslmode.
     """
-    config = json.dumps(creds, sort_keys=True, default=str).encode("utf-8")
-    digest = hmac.digest(_FINGERPRINT_KEY, config, "sha256").hex()
+    config = json.dumps(creds, sort_keys=True, default=str)
+    digest = salted_hmac(
+        f"ddpui.warehouse.pool.v1.{wtype}", config, secret=_FINGERPRINT_KEY, algorithm="sha256"
+    ).hexdigest()
     return f"{wtype}:{digest}"
 
 
