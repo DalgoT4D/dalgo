@@ -689,6 +689,18 @@ def test_admin_invite_into_org_records_target_org(platform_admin_request, akshar
     assert inv.invited_new_role.slug == GUEST_ROLE
 
 
+@patch("ddpui.core.notifications.triggers.user.send_invite_user")
+def test_admin_invite_email_names_dalgo_admin(mock_send_invite, platform_admin_request, akshara):
+    """an invite sent from the admin portal names Dalgo Admin, not the admin's email"""
+    payload = NewInvitationSchema(
+        invited_email="newuser@akshara.org", invited_role_uuid=_role(GUEST_ROLE).uuid
+    )
+
+    post_admin_org_user_invite(platform_admin_request, akshara.id, payload)
+
+    assert mock_send_invite.call_args.args[1] == "Dalgo Admin"
+
+
 @patch("ddpui.core.notifications.triggers.user.send_invite_user", Mock())
 def test_admin_invite_cap_skipped_for_platform_admin(platform_admin_request, akshara):
     """

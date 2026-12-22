@@ -108,6 +108,9 @@ IMAGE_CONTENT_TYPE_TO_EXT = {
     "image/svg+xml": "svg",
 }
 
+# shown as the inviter in invite emails sent by a platform admin, instead of their email
+PLATFORM_ADMIN_INVITER_NAME = "Dalgo Admin"
+
 # Admin portal: an org must always keep at least one admin
 ORG_ADMIN_ROLES = ("admin", "super-admin")
 LAST_ADMIN_ERROR = "An org must keep at least one admin; make another user admin first"

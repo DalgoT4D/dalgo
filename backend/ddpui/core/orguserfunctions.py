@@ -40,6 +40,7 @@ from ddpui.models.orgtnc import OrgTnC
 from ddpui.models.role_based_access import Role
 from ddpui.core.notifications.triggers import user as user_notifications
 from ddpui.utils import helpers, timezone
+from ddpui.utils.constants import PLATFORM_ADMIN_INVITER_NAME
 from ddpui.utils.custom_logger import CustomLogger
 from ddpui.utils.orguserhelpers import from_invitation, from_orguser
 from ddpui.utils.redis_client import RedisClient
@@ -247,6 +248,11 @@ def delete_orguser_v1(requestor_orguser: OrgUser, payload: DeleteOrgUserPayload)
     )
 
 
+def get_inviter_name(inviter: OrgUser, is_platform_admin: bool) -> str:
+    """Inviter shown in invite emails; invites from the admin portal show Dalgo Admin."""
+    return PLATFORM_ADMIN_INVITER_NAME if is_platform_admin else inviter.user.email
+
+
 def invite_user_to_org(
     target_org: Org,
     inviter_orguser: OrgUser,
@@ -293,7 +299,10 @@ def invite_user_to_org(
         logger.info("user exists, creating new OrgUser")
         OrgUser.objects.create(user=existing_user, org=target_org, new_role=invited_role)
         user_notifications.send_added_to_org(
-            invited_email, inviter_orguser.user.email, target_org.name, group_name=group_name
+            invited_email,
+            get_inviter_name(inviter_orguser, is_platform_admin),
+            target_org.name,
+            group_name=group_name,
         )
         return (
             NewInvitationSchema(
@@ -312,7 +321,7 @@ def invite_user_to_org(
         invite_url = f"{frontend_url}/invitations/?invite_code={invitation.invite_code}"
         user_notifications.send_invite_user(
             invitation.invited_email,
-            invitation.invited_by.user.email,
+            get_inviter_name(invitation.invited_by, is_platform_admin),
             invite_url,
             org_name=target_org.name,
             group_name=group_name,
@@ -336,7 +345,7 @@ def invite_user_to_org(
     invite_url = f"{frontend_url}/invitations/?invite_code={invitation.invite_code}"
     user_notifications.send_invite_user(
         invitation.invited_email,
-        invitation.invited_by.user.email,
+        get_inviter_name(invitation.invited_by, is_platform_admin),
         invite_url,
         org_name=target_org.name,
         group_name=group_name,
@@ -571,7 +580,8 @@ def resend_invitation(invitation_id: str):
         invitation.invited_email,
         invitation.invited_by.user.email,
         invite_url,
-        org_name=invitation.invited_by.org.name,
+        # older invitations have no invited_in_org; fall back to the inviter's org
+        org_name=(invitation.invited_in_org or invitation.invited_by.org).name,
     )
 
     return None, None
