@@ -497,9 +497,11 @@ test('Tables preserves collapsed schemas during search and marks every open tab'
 test('the active tab joins the toolbar even when tabs overflow and only one grid stays mounted', async ({
   page,
 }) => {
+  // Make the three readable tables in the base fixture overflow the tab strip.
+  await page.setViewportSize({ width: 1024, height: 768 });
   const strip = page.getByRole('tablist', { name: 'Open tables' });
   const toolbar = page.getByTestId('table-toolbar');
-  for (const name of ['training_wide', 'training_narrow', 'training_policy', 'orders']) {
+  for (const name of ['training_wide', 'training_narrow', 'training_policy']) {
     await open(page, name);
     const tab = page.getByTestId('explore-tab-explore_demo.' + name);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
