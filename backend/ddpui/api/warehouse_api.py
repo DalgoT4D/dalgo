@@ -3,6 +3,7 @@ from typing import List
 import json
 import csv
 from io import StringIO
+from tempfile import TemporaryFile
 import sqlparse
 from sqlparse.tokens import Keyword, Number, Token
 import uuid
@@ -11,11 +12,16 @@ from ninja import Router
 from ninja.errors import HttpError
 import sqlalchemy.exc
 
-from django.http import StreamingHttpResponse
+from asgiref.sync import sync_to_async
+from django.core.handlers.asgi import ASGIRequest
+from django.http import FileResponse, StreamingHttpResponse
 from ddpui import auth
 from ddpui.core import dbtautomation_service
 from ddpui.core.explore import service as explore
-from ddpui.core.explore.access import warehouse_access
+from ddpui.core.explore.access import (
+    explore_sql_access,
+    warehouse_access,
+)
 from ddpui.core.warehousefunctions import get_warehouse_data, fetch_warehouse_tables
 from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.models.org import OrgWarehouse
@@ -31,6 +37,7 @@ from ddpui.core.datainsights.generate_result import GenerateResult, poll_for_col
 from ddpui.celeryworkers.tasks import summarize_warehouse_results
 
 from ddpui.schemas.warehouse_api_schemas import (
+    ExploreQueryDownloadRequest,
     RequestorColumnSchema,
     AskWarehouseRequest,
     SaveLlmSessionRequest,
@@ -48,6 +55,51 @@ from ddpui.utils.redis_client import RedisClient
 
 warehouse_router = Router()
 logger = CustomLogger("ddpui")
+
+
+async def _async_csv_chunks(file):
+    # Django otherwise converts a synchronous file iterator into a list under ASGI.
+    read = sync_to_async(file.read)
+    while chunk := await read(64 * 1024):
+        yield chunk
+
+
+@warehouse_router.post("/explore/query/download")
+@explore_sql_access
+def post_explore_query_download(request, payload: ExploreQueryDownloadRequest):
+    """Export a truncated query under the active organization's SQL permission."""
+    return _explore_csv_response(
+        request,
+        "query-results.csv",
+        explore.write_query_csv,
+        request.orguser,
+        request.explore_warehouse,
+        payload,
+    )
+
+
+def _explore_csv_response(request, filename, write_csv, *args):
+    # Finish the query before committing HTTP 200, so a late warehouse error
+    # cannot leave the user with a partial CSV. FileResponse closes the anonymous
+    # temporary file when the response is completed or interrupted.
+    output = TemporaryFile(mode="w+", encoding="utf-8", newline="")
+    try:
+        write_csv(request.explore_reader, *args, output)
+        output.seek(0)
+        binary = output.detach()
+    except BaseException:
+        output.close()
+        raise
+    response = FileResponse(
+        binary,
+        as_attachment=True,
+        filename=filename,
+        content_type="text/csv; charset=utf-8",
+    )
+    if isinstance(request, ASGIRequest):
+        response.streaming_content = _async_csv_chunks(binary)
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 @warehouse_router.get("/tables/{schema_name}")
@@ -88,6 +140,8 @@ def get_table_columns(request, schema_name: str, table_name: str):
 @warehouse_access
 def get_column_values(request, schema_name: str, table_name: str, column_name: str):
     """Fetches distinct values for a specific column from a table using query builder"""
+    if request.explore_reader:
+        return explore.column_values(request.explore_reader, schema_name, table_name, column_name)
     orguser = request.orguser
     org = orguser.org
 
@@ -157,6 +211,10 @@ def get_table_data(
     order: int = 1,
 ):
     """Fetches data from a specific table in a warehouse"""
+    if request.explore_reader:
+        return explore.table_rows(
+            request.explore_reader, schema_name, table_name, page, limit, order_by, order
+        )
     return get_warehouse_data(
         request,
         "table_data",
@@ -173,6 +231,8 @@ def get_table_data(
 @warehouse_access
 def get_table_count(request, schema_name: str, table_name: str):
     """Fetches the total number of rows for a specified table."""
+    if request.explore_reader:
+        return {"total_rows": explore.table_count(request.explore_reader, schema_name, table_name)}
     try:
         org_user = request.orguser
         org_warehouse = OrgWarehouse.objects.filter(org=org_user.org).first()
@@ -218,6 +278,12 @@ def get_warehouse_table_columns_spec(request, schema_name: str, table_name: str)
     org_warehouse = OrgWarehouse.objects.filter(org=org).first()
     if not org_warehouse:
         raise HttpError(404, "Please set up your warehouse first")
+
+    if request.explore_reader:
+        request.explore_reader.columns(schema_name, table_name)
+        credentials = secretsmanager.retrieve_warehouse_credentials(org_warehouse)
+        wclient = WarehouseFactory.connect(credentials, wtype=org_warehouse.wtype)
+        return wclient.get_table_columns(schema_name, table_name)
 
     credentials = secretsmanager.retrieve_warehouse_credentials(org_warehouse)
 
@@ -272,6 +338,15 @@ def post_data_insights(request, payload: RequestorColumnSchema):
 def get_download_warehouse_data(request, schema_name: str, table_name: str):
     """Stream and download data from a table in the warehouse"""
 
+    if request.explore_reader:
+        return _explore_csv_response(
+            request,
+            f"{schema_name}__{table_name}.csv",
+            explore.write_table_csv,
+            schema_name,
+            table_name,
+        )
+
     orguser = request.orguser
     org = orguser.org
 
@@ -279,52 +354,40 @@ def get_download_warehouse_data(request, schema_name: str, table_name: str):
     if not org_warehouse:
         raise HttpError(404, "Please set up your warehouse first")
 
-    def stream_warehouse_data(
-        request, schema_name, table_name, page_size=10, order_by=None, order=1
-    ):
-        page = 1
-        header_written = False
-        output = StringIO()
-        data: list[dict] = get_warehouse_data(
+    def fetch_page(page, page_size=30000):
+        return get_warehouse_data(
             request,
             "table_data",
             schema_name=schema_name,
             table_name=table_name,
             page=page,
             limit=page_size,
-            order_by=order_by,
-            order=order,
+            order_by=None,
+            order=1,
         )
-        writer = csv.DictWriter(output, fieldnames=data[0].keys() if data else [])
-        while len(data) > 0:
-            logger.info("Length of data: %s", len(data))
-            for i, row in enumerate(data):
-                if i == 0 and not header_written:
-                    writer.writeheader()
-                    header_written = True
-                else:
-                    writer.writerow(row)
 
-            yield output.getvalue()
-            output.truncate(0)
-            output.seek(0)
-            page += 1
-            logger.info(f"Streaming page {page} of {schema_name}.{table_name}")
-            data = get_warehouse_data(
-                request,
-                "table_data",
-                schema_name=schema_name,
-                table_name=table_name,
-                page=page,
-                limit=page_size,
-                order_by=order_by,
-                order=order,
-            )
-        output.close()
+    # Check grants and fetch the first page before committing streaming response headers.
+    first = fetch_page(1)
+    fields = list(first[0]) if first else []
+
+    def stream_warehouse_data():
+        with StringIO() as output:
+            writer = csv.DictWriter(output, fieldnames=fields)
+            if fields:
+                writer.writeheader()
+            page, data = 1, first
+            while data:
+                writer.writerows(data)
+                yield output.getvalue()
+                output.truncate(0)
+                output.seek(0)
+                page += 1
+                data = fetch_page(page)
+            if not first:
+                yield output.getvalue()
 
     response = StreamingHttpResponse(
-        stream_warehouse_data(request, schema_name, table_name, page_size=30000),
-        content_type="application/octet-stream",
+        stream_warehouse_data(), content_type="application/octet-stream"
     )
     response["Content-Disposition"] = f"attachment; filename={schema_name}__{table_name}.csv"
 

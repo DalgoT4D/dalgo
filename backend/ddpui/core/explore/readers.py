@@ -26,6 +26,8 @@ from ddpui.models.org import OrgWarehouse
 from ddpui.utils.warehouse.client.postgres import PostgresClient
 from ddpui.utils.warehouse.client.warehouse_interface import WarehouseType
 
+_EXPORT_BATCH_SIZE = 500
+
 
 def _config_version(creds: dict) -> str:
     """Invalidate cached scopes after a reader change without exposing connection details."""
@@ -127,6 +129,31 @@ class PostgresReader:
         return Result(
             [Column(col.name, types.get(col.type_code, "unknown")) for col in fields], rows
         )
+
+    def export_rows(self, sql: str):
+        """Yield positional column names, then rows from one server-side cursor."""
+        deadline = monotonic() + timeout_seconds()
+        with self._read_only_cursor() as control:
+            with control.connection.cursor(name=f"explore_{uuid4().hex}") as cursor:
+                cursor.execute(sql)
+                first = True
+                while True:
+                    # PostgreSQL resets statement_timeout for each FETCH. Keep one
+                    # overall deadline, including the time spent formatting batches.
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise ExploreError(408, QUERY_TIMEOUT)
+                    control.execute(
+                        "SET LOCAL statement_timeout = %s", (max(1, int(remaining * 1000)),)
+                    )
+                    rows = cursor.fetchmany(_EXPORT_BATCH_SIZE)
+                    if first:
+                        # A named cursor only has a description after its first FETCH.
+                        yield tuple(field.name for field in cursor.description)
+                        first = False
+                    if not rows:
+                        break
+                    yield from rows
 
     def tables(self) -> set[tuple[str, str]]:
         return set(self._run("SELECT n.nspname, c.relname " + PG_RELATIONS, metadata=True))
@@ -257,6 +284,16 @@ class BigQueryReader:
     def execute(self, sql: str, params=None) -> Result:
         with self._query_result(sql, params) as (schema, result):
             return Result(self._columns(schema), [tuple(row.values()) for row in result])
+
+    def export_rows(self, sql: str):
+        """Yield positional column names, then one BigQuery result page at a time."""
+        with self._query_result(sql, page_size=_EXPORT_BATCH_SIZE) as (schema, result):
+            yield tuple(field.name for field in schema)
+            for page in result.pages:
+                self.remaining()
+                for row in page:
+                    yield tuple(row.values())
+                self.remaining()
 
     @contextmanager
     def _query_result(self, sql: str, params=None, *, page_size=None, start_index=None):

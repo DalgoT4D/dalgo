@@ -76,8 +76,12 @@ async function refreshAccessToken(): Promise<boolean> {
   }
 }
 
-function getHeaders() {
+function getHeaders(expectedOrg?: string) {
   const selectedOrgSlug = getSelectOrg();
+  // A token refresh may finish after an org switch. Never replay a scoped request elsewhere.
+  if (expectedOrg && selectedOrgSlug !== expectedOrg) {
+    throw new Error('Organization changed. Reopen Explore to continue.');
+  }
   return {
     'Content-Type': 'application/json',
     // No Authorization header needed - cookies are sent automatically
@@ -114,14 +118,68 @@ function handleAuthFailure(requestPath: string) {
   }
 }
 
-async function apiFetch(path: string, options: RequestInit = {}, retryCount = 0): Promise<any> {
+type ApiOptions = RequestInit & { expectedOrg?: string; responseType?: 'blob' };
+
+interface ValidationDetail {
+  msg?: string;
+  loc?: (number | string)[];
+}
+
+interface ApiErrorBody {
+  detail?: string | (string | ValidationDetail)[] | Record<string, unknown>;
+  message?: string;
+  error?: string;
+}
+
+function apiErrorMessage(data: ApiErrorBody | string | null, response: Response): string {
+  if (!data) return 'API request failed';
+  if (typeof data === 'string') return data;
+  if (Array.isArray(data.detail)) {
+    return data.detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (!item?.msg) return JSON.stringify(item);
+        const location = item.loc?.[item.loc.length - 1];
+        return location ? `${location}: ${item.msg}` : item.msg;
+      })
+      .join(', ');
+  }
+  if (data.detail)
+    return typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+  return data.error || data.message || `API error: ${response.status} ${response.statusText}`;
+}
+
+async function parseApiResponse(response: Response, { responseType, expectedOrg }: ApiOptions) {
+  // A failed export returns the same JSON errors as a preview.
+  if (response.ok && responseType === 'blob') return response.blob();
+  if (response.headers.get('content-type')?.includes('application/json')) {
+    try {
+      return await response.json();
+    } catch (jsonError) {
+      if (!expectedOrg) console.error('Failed to parse JSON response:', jsonError);
+      return { error: 'Invalid JSON response from server' };
+    }
+  }
+  // A proxy error may contain warehouse data. Keep it out of scoped messages and logs.
+  if (expectedOrg) return { error: 'Unexpected server response.' };
+  const text = await response.text();
+  console.error('Non-JSON response:', text);
+  return { error: `Server returned non-JSON response: ${text.substring(0, 100)}...` };
+}
+
+async function apiFetch(
+  path: string,
+  options: ApiOptions = {},
+  retryCount = 0
+): ReturnType<Response['json']> {
+  const { expectedOrg, responseType, ...fetchOptions } = options;
   const url = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
 
   const isFormData = options.body instanceof FormData;
 
   const headers: HeadersInit = {
     ...(options.headers || {}),
-    ...getHeaders(),
+    ...getHeaders(expectedOrg),
   };
 
   if (isFormData) {
@@ -132,7 +190,7 @@ async function apiFetch(path: string, options: RequestInit = {}, retryCount = 0)
 
   try {
     const response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
       credentials: 'include', // Always include cookies
     });
@@ -175,23 +233,9 @@ async function apiFetch(path: string, options: RequestInit = {}, retryCount = 0)
       throw new Error('Authentication failed. Please log in again.');
     }
 
-    // Check if response has JSON content
-    const contentType = response.headers.get('content-type');
-    let data;
-
-    if (contentType && contentType.includes('application/json')) {
-      try {
-        data = await response.json();
-      } catch (jsonError) {
-        console.error('Failed to parse JSON response:', jsonError);
-        data = { error: 'Invalid JSON response from server' };
-      }
-    } else {
-      // Non-JSON response (could be HTML error page, text, etc.)
-      const text = await response.text();
-      console.error('Non-JSON response:', text);
-      data = { error: `Server returned non-JSON response: ${text.substring(0, 100)}...` };
-    }
+    const data = await parseApiResponse(response, { expectedOrg, responseType });
+    // Another tab can switch organizations during a preview or file download.
+    if (expectedOrg) getHeaders(expectedOrg);
 
     if (!response.ok) {
       // Simplified error logging
@@ -200,50 +244,19 @@ async function apiFetch(path: string, options: RequestInit = {}, retryCount = 0)
         method: options.method || 'GET',
         status: response.status,
         statusText: response.statusText,
-        responseData: data,
+        responseData: expectedOrg ? undefined : data,
         timestamp: new Date().toISOString(),
       });
 
-      // Handle different error formats from the backend
-      let errorMessage = 'API request failed';
-
-      if (data) {
-        if (data.detail) {
-          // Handle array of validation errors
-          if (Array.isArray(data.detail)) {
-            // Extract messages from validation error array
-            const messages = data.detail.map((err: any) => {
-              if (err.msg) {
-                // Include field location if available
-                const location = err.loc && err.loc.length > 0 ? err.loc[err.loc.length - 1] : null;
-                return location ? `${location}: ${err.msg}` : err.msg;
-              }
-              return typeof err === 'string' ? err : JSON.stringify(err);
-            });
-            errorMessage = messages.join(', ');
-          } else if (typeof data.detail === 'string') {
-            errorMessage = data.detail;
-          } else {
-            errorMessage = JSON.stringify(data.detail);
-          }
-        } else if (data.error) {
-          errorMessage = data.error;
-        } else if (data.message) {
-          errorMessage = data.message;
-        } else if (typeof data === 'string') {
-          errorMessage = data;
-        } else {
-          errorMessage = `API error: ${response.status} ${response.statusText}`;
-        }
-      }
-
-      const err = new Error(errorMessage) as Error & { status: number };
+      const err = new Error(apiErrorMessage(data, response)) as Error & { status: number };
       err.status = response.status;
       throw err;
     }
 
     return data;
   } catch (error) {
+    // Scoped error messages may include query text or warehouse values.
+    if (options.signal?.aborted || expectedOrg) throw error;
     console.error('🔥 API Network Error:', error?.message || error);
     if (error instanceof Error) {
       throw error;
@@ -253,12 +266,12 @@ async function apiFetch(path: string, options: RequestInit = {}, retryCount = 0)
 }
 
 // Helper for GET requests
-export function apiGet(path: string, options: RequestInit = {}) {
+export function apiGet(path: string, options: ApiOptions = {}) {
   return apiFetch(path, { ...options, method: 'GET' });
 }
 
 // Helper for POST requests
-export function apiPost(path: string, body: any, options: RequestInit = {}) {
+export function apiPost(path: string, body: unknown, options: ApiOptions = {}) {
   return apiFetch(path, {
     ...options,
     method: 'POST',
@@ -268,7 +281,7 @@ export function apiPost(path: string, body: any, options: RequestInit = {}) {
 
 // Helper for PUT requests. Pass a FormData body for file uploads — apiFetch
 // already strips Content-Type so the browser sets the multipart boundary.
-export function apiPut(path: string, body: any, options: RequestInit = {}) {
+export function apiPut(path: string, body: unknown, options: RequestInit = {}) {
   return apiFetch(path, {
     ...options,
     method: 'PUT',
@@ -277,7 +290,7 @@ export function apiPut(path: string, body: any, options: RequestInit = {}) {
 }
 
 // Helper for PATCH requests
-export function apiPatch(path: string, body: any, options: RequestInit = {}) {
+export function apiPatch(path: string, body: unknown, options: RequestInit = {}) {
   return apiFetch(path, {
     ...options,
     method: 'PATCH',
@@ -301,7 +314,7 @@ export async function apiPublicGet(path: string) {
 }
 
 // Helper for public POST requests (no auth, no cookies)
-export async function apiPublicPost(path: string, body: any, queryParams?: URLSearchParams) {
+export async function apiPublicPost(path: string, body: unknown, queryParams?: URLSearchParams) {
   const base = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
   const url = queryParams?.toString() ? `${base}?${queryParams}` : base;
   const response = await fetch(url, {
@@ -326,7 +339,7 @@ export async function apiPublicPost(path: string, body: any, queryParams?: URLSe
 }
 
 // Helper for POST requests that return binary data
-export async function apiPostBinary(path: string, body: any, options: RequestInit = {}) {
+export async function apiPostBinary(path: string, body: unknown, options: RequestInit = {}) {
   const url = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
   const headers: HeadersInit = {
     ...getHeaders(),

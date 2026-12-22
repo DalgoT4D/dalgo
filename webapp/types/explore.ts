@@ -118,3 +118,51 @@ export interface PaginationConfig {
   page: number;
   pageSize: number;
 }
+
+export type FilterOperator =
+  | 'eq'
+  | 'ne'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'contains'
+  | 'is_null'
+  | 'is_not_null';
+export interface ExploreFilter {
+  column: string;
+  operator: FilterOperator;
+  value?: string;
+}
+
+export interface ExploreSort {
+  column: string;
+  direction: 'asc' | 'desc';
+}
+
+export interface ExploreResult {
+  columns: TableColumn[];
+  // A row is positional because SQL allows repeated column labels.
+  rows: unknown[][];
+  /** Zero-based position in the ordered, filtered result, independent of any key. */
+  offset: number;
+  page_size: number;
+  previous_cursor: string | null;
+  next_cursor: string | null;
+  total_rows?: number | null;
+  page_token?: string | null;
+  truncated: boolean;
+  export_token?: string | null;
+}
+
+export type ExplorePagePosition =
+  | { cursor?: string; offset?: never; page_token?: never }
+  | { offset: number; page_token?: string; cursor?: never };
+
+export type ExplorePreviewRequest = {
+  schema: string;
+  table: string;
+  filters: ExploreFilter[];
+  sorts: ExploreSort[];
+  filter_mode: 'and' | 'or';
+} & ExplorePagePosition;

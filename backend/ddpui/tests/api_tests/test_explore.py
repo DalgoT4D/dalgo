@@ -3,11 +3,12 @@
 from unittest.mock import patch
 
 
+from django.db import connection
 import pytest
 from ninja.errors import HttpError
 
 from ddpui.api import warehouse_api
-from ddpui.core.explore.readers import Column
+from ddpui.core.explore.readers import Column, PostgresReader
 from ddpui.models.org import OrgWarehouse
 from ddpui.models.role_based_access import Role, RoleSlug
 from ddpui.tests.api_tests.test_user_org_api import (
@@ -44,6 +45,7 @@ def test_explore_and_row_access_grants_are_independent(
 @pytest.mark.parametrize(
     "view,args",
     [
+        (warehouse_api.post_explore_query_download, (None,)),
         (warehouse_api.get_schema, ()),
         (warehouse_api.get_table, ("public",)),
         (warehouse_api.get_table_columns, ("public", "orders")),
@@ -123,3 +125,27 @@ def test_shared_warehouse_endpoint_keeps_legacy_headerless_contract(enabled, org
     ):
         assert warehouse_api.get_schema(request) == ["public"]
         open_connection.assert_not_called()
+
+
+def test_postgres_named_cursor_exports_one_read_only_snapshot():
+    # A separate connection to pytest's own database exercises psycopg2's real
+    # server cursor, including the empty first FETCH and more than two batches.
+    db = connection.settings_dict
+    reader = PostgresReader(
+        dict(
+            host=db["HOST"],
+            port=db["PORT"],
+            database=db["NAME"],
+            username=db["USER"],
+            password=db["PASSWORD"],
+        )
+    )
+    try:
+        assert list(reader.export_rows("SELECT 1 AS x WHERE false")) == [("x",)]
+        rows = reader.export_rows(
+            "SELECT i AS x, current_setting('transaction_read_only') AS x FROM generate_series(1, 1500) AS t(i)"
+        )
+        assert next(rows) == ("x", "x")
+        assert list(rows) == [(i, "on") for i in range(1, 1501)]
+    finally:
+        reader.engine.dispose()
