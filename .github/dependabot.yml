@@ -120,6 +120,10 @@ updates:
       # Stay on the Node LTS line; move majors (e.g. 24 -> 26) on purpose.
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
+      # Services require Python >=3.12,<3.13 (pyproject.toml). Docker tags treat
+      # 3.12 -> 3.13 as a "minor" bump, so block minor + major; patches still flow.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-images:
         patterns: ["*"]
