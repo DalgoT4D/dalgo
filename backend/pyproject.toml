@@ -76,7 +76,7 @@ dependencies = [
     "langchain-anthropic==1.4.8",
     "langgraph-checkpoint-postgres==3.1.0",
     "psycopg[binary,pool]>=3.3.4",
-    "sentry-sdk==2.39.0",
+    "sentry-sdk==3.1.0",
     # v2 SDK pinned: dbt's protobuf<5 rules out the OTel-based v3 (see
     # core/chat_with_data/observability.py); revisit at the dbt upgrade
     "langfuse==2.60.10",
