@@ -20,7 +20,7 @@ dependencies = [
     "codecov==2.1.13",
     "coverage==7.3.0",
     "croniter==1.3.8",
-    "cryptography==49.0.0",
+    "cryptography==50.0.0",
     "dbt-bigquery==1.10.3",
     "dbt-core==1.10.19",
     "dbt-postgres==1.10.2",
@@ -47,7 +47,7 @@ dependencies = [
     "idna==3.7", # bumped from 3.4 for langfuse (>=3.7); also the CVE-2024-3651 fix
     "ipykernel==6.25.2",
     "isort==5.12.0",
-    "paramiko==3.5.1",
+    "paramiko==5.0.0",
     "playwright>=1.40.0",
     "pre-commit==3.8.0",
     "protobuf==6.33.6",
