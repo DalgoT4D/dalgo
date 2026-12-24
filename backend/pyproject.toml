@@ -5,7 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "anyio==4.4.0", # bumped from 3.6.2 for langfuse (>=4.4); transitive only (httpx/httpcore)
+    "anyio==4.16.0", # bumped from 3.6.2 for langfuse (>=4.4); transitive only (httpx/httpcore)
     "asgiref==3.9.2",
     "babel==2.12.1",
     "beautifulsoup4==4.12.3",
