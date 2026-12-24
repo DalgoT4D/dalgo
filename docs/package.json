@@ -47,6 +47,10 @@
     ]
   },
   "engines": {
-    "node": ">=16.14"
+    "node": ">=24"
+  },
+  "resolutions": {
+    "websocket-driver": "^0.8.3",
+    "tinypool": "^2.1.2"
   }
 }
