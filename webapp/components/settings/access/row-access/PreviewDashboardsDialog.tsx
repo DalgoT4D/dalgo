@@ -53,13 +53,22 @@ export function PreviewDashboardsDialog({
               >
                 <span className="flex items-center gap-3">
                   <span>{d.title}</span>
-                  <span
-                    className={`rounded px-2 py-0.5 text-xs ${
-                      d.scoped ? 'bg-primary/10 text-primary' : 'bg-gray-100 text-gray-600'
-                    }`}
-                  >
-                    {d.scoped ? 'scoped' : 'shows full'}
-                  </span>
+                  {d.public ? (
+                    <span
+                      className="rounded bg-orange-50 px-2 py-0.5 text-xs text-orange-700"
+                      data-testid={`preview-dashboard-public-${d.id}`}
+                    >
+                      public · all rows
+                    </span>
+                  ) : (
+                    <span
+                      className={`rounded px-2 py-0.5 text-xs ${
+                        d.scoped ? 'bg-primary/10 text-primary' : 'bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {d.scoped ? 'scoped' : 'shows full'}
+                    </span>
+                  )}
                 </span>
                 <ArrowUpRight className="h-4 w-4 text-muted-foreground" />
               </a>

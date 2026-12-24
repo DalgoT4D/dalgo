@@ -27,6 +27,7 @@ from ddpui.core.orguserfunctions import invite_user_to_org
 from ddpui.models.dashboard import Dashboard
 from ddpui.models.metric import KPI
 from ddpui.models.org import Org, OrgWarehouse
+from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.visualization import Chart
 from ddpui.models.org_user import Invitation, NewInvitationSchema, OrgUser
 from ddpui.models.resource_share import ResourceType
@@ -818,6 +819,10 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
     not_found = sheet.review_result.get("not_found", {})
     dashboard_tables = _dashboard_tables(org)
     dashboards = [dashboard for dashboard, _ in dashboard_tables]
+    # a public dashboard shows every member all rows, unless the org has turned public sharing off
+    org_allows_public_sharing = not OrgPreferences.objects.filter(
+        org=org, allow_public_sharing=False
+    ).exists()
 
     people_by_key: dict[str, dict] = {}
     for row in sheet.rows.select_related("orguser__user", "orguser__new_role").order_by("id"):
@@ -867,6 +872,7 @@ def member_list(org: Org, upload_id: int) -> list[dict]:
                         "scoped": any(
                             table_key in filtered_tables for table_key in tables_of_dashboard
                         ),
+                        "public": dashboard.is_public and org_allows_public_sharing,
                     }
                 )
                 tables_person_sees.update(tables_of_dashboard)

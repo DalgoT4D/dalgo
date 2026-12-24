@@ -34,6 +34,7 @@ from ddpui.core.notifications.triggers.share import (
 )
 from ddpui.models.audit_log import AuditLogAction, AuditLogResourceType
 from ddpui.models.dashboard import Dashboard
+from ddpui.core.rls.row_scope import row_access_on
 from ddpui.models.org_preferences import OrgPreferences
 from ddpui.models.org_user import OrgUser
 from ddpui.models.resource_share import (
@@ -162,6 +163,8 @@ def _general_access_state(orguser: OrgUser, rtype: str, resource) -> GeneralAcce
         mode=mode,
         supports_public=supports_public,
         allow_public_sharing=allow_public_sharing,
+        row_access_on=rtype in (ResourceType.DASHBOARD, ResourceType.REPORT)
+        and row_access_on(orguser.org),
         public_url=public_url,
         public_access_count=int(getattr(resource, "public_access_count", 0) or 0),
         last_public_accessed=last_public_accessed.isoformat() if last_public_accessed else None,
