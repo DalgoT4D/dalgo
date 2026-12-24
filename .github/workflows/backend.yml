@@ -95,6 +95,9 @@ jobs:
           uv run coverage xml
 
       - name: Upload coverage to Codecov
+        # Dependabot PRs get no repo secrets, so CODECOV_TOKEN is empty and the
+        # upload would fail the build even when tests pass. Skip it for them.
+        if: github.actor != 'dependabot[bot]'
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

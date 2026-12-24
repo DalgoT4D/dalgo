@@ -1,0 +1,184 @@
+# Dependabot: automatic dependency update PRs for every service in the monorepo.
+#
+# How it works:
+# - Version updates: every Friday, each service gets ONE grouped PR with all its
+#   minor + patch updates. Major updates come as separate PRs so breaking
+#   changes are reviewed on their own.
+# - Security updates: when GitHub raises an alert, Dependabot opens a fix PR
+#   right away (grouped per service). This part needs "Dependabot security
+#   updates" turned on in repo Settings -> Code security.
+# - Indirect (transitive) packages are covered too: Dependabot updates them in
+#   the lock file, so nobody has to patch them by hand.
+# - cooldown: new releases must be a few days old before Dependabot proposes
+#   them, which protects against hijacked/broken releases. Security fixes are
+#   not delayed.
+#
+# Priority: backend, webapp, prefect-proxy and ai-llm-service run in production,
+# so they update weekly. docs/ and harness/ only run at build time or locally,
+# so they update monthly.
+
+version: 2
+
+updates:
+  # ── Production services ────────────────────────────────────────────────────
+  - package-ecosystem: "uv"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "09:00"
+      timezone: "Asia/Kolkata"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(backend)"
+    groups:
+      backend-minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+      backend-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: "npm"
+    directory: "/webapp"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "09:00"
+      timezone: "Asia/Kolkata"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(webapp)"
+    ignore:
+      # @types/node must match the Node version we run (24, see webapp/.nvmrc)
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    groups:
+      webapp-minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+      webapp-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: "uv"
+    directory: "/prefect-proxy"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "09:00"
+      timezone: "Asia/Kolkata"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(prefect-proxy)"
+    groups:
+      prefect-proxy-minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+      prefect-proxy-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: "uv"
+    directory: "/ai-llm-service"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "09:00"
+      timezone: "Asia/Kolkata"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(ai-llm)"
+    groups:
+      ai-llm-minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+      ai-llm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # ── Base images and CI ─────────────────────────────────────────────────────
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "09:00"
+      timezone: "Asia/Kolkata"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(docker)"
+    ignore:
+      # Stay on the Node LTS line; move majors (e.g. 24 -> 26) on purpose.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      # Services require Python >=3.12,<3.13 (pyproject.toml). Docker tags treat
+      # 3.12 -> 3.13 as a "minor" bump, so block minor + major; patches still flow.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      docker-images:
+        patterns: ["*"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      timezone: "Asia/Kolkata"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(actions)"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # ── Build-time / local tooling (lower risk, monthly) ───────────────────────
+  - package-ecosystem: "npm"
+    directory: "/docs"
+    schedule:
+      interval: "monthly"
+      timezone: "Asia/Kolkata"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(docs)"
+    groups:
+      docs-minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+      docs-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: "uv"
+    directory: "/backend/docs"
+    schedule:
+      interval: "monthly"
+      timezone: "Asia/Kolkata"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "deps(backend-docs)"
+    groups:
+      backend-docs-all:
+        patterns: ["*"]
+
+  - package-ecosystem: "uv"
+    directory: "/harness"
+    schedule:
+      interval: "monthly"
+      timezone: "Asia/Kolkata"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "deps(harness)"
+    groups:
+      harness-all:
+        patterns: ["*"]
