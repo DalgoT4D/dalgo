@@ -923,6 +923,20 @@ def test_post_organization_user_invite_v1(mock_awsses, orguser):
 
 
 @patch("ddpui.core.notifications.triggers.user.send_invite_user", mock_awsses=Mock())
+def test_invite_from_web_app_by_platform_admin_shows_email(mock_awsses, orguser):
+    """a platform admin inviting from the web app shows their own email, not Dalgo Admin"""
+    UserAttributes.objects.create(user=orguser.user, is_platform_admin=True)
+    payload = NewInvitationSchema(
+        invited_email="invited@example.com",
+        invited_role_uuid=Role.objects.filter(slug=GUEST_ROLE).first().uuid,
+    )
+
+    post_organization_user_invite_v1(mock_request(orguser), payload)
+
+    assert mock_awsses.call_args.args[1] == orguser.user.email
+
+
+@patch("ddpui.core.notifications.triggers.user.send_invite_user", mock_awsses=Mock())
 def test_post_organization_user_invite_v1_multiple_open_invites(mock_awsses, orguser):
     """success test, inviting a new user"""
     another_org = Org.objects.create(name="anotherorg", slug="anotherorg")

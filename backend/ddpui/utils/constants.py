@@ -107,3 +107,14 @@ IMAGE_CONTENT_TYPE_TO_EXT = {
     "image/webp": "webp",
     "image/svg+xml": "svg",
 }
+
+# shown as the inviter in invite emails sent by a platform admin, instead of their email
+PLATFORM_ADMIN_INVITER_NAME = "Dalgo Admin"
+
+# Admin portal: an org must always keep at least one admin
+ORG_ADMIN_ROLES = ("admin", "super-admin")
+LAST_ADMIN_ERROR = "An org must keep at least one admin; make another user admin first"
+NO_ORG_ADMIN_ERROR = (
+    "This org has no other admin to take over the user's content; make someone admin first"
+)
+INVALID_NEW_OWNER_ERROR = "Choose another admin of this org to take over the user's content"
