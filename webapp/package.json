@@ -80,7 +80,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.21",
-    "@babel/preset-env": "^7.29.0",
+    "@babel/preset-env": "^8.1.5",
     "@babel/preset-react": "^7.27.1",
     "@babel/preset-typescript": "^7.27.1",
     "@eslint/eslintrc": "^3",
