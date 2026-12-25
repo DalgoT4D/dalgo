@@ -213,3 +213,86 @@ def test_referenced_tables_is_public_and_skips_cte_aliases():
         dialect="postgres",
     )
     assert referenced_tables(tree) == {"prod.surveys"}
+
+
+@pytest.mark.parametrize(
+    "dialect,sql",
+    [
+        ("postgres", "select * from outside.demo.orders"),
+        ("postgres", 'select * from "demo.orders"'),
+        ("postgres", "select * from demo.private"),
+        ("postgres", "select * from demo.orders join other.orders using (id)"),
+        ("postgres", "select (select count(*) from other.orders)"),
+        ("postgres", "select * from demo.orders union all select * from other.orders"),
+        ("postgres", "select * from (with tmp as (select 1) select * from tmp) t, tmp"),
+        ("postgres", "select demo.custom_function(id) from demo.orders"),
+        ("postgres", "select * from demo.orders for update"),
+        ("postgres", "select * into more from demo.orders"),
+        ("postgres", "with x as (update demo.orders set id=1 returning *) select * from x"),
+        ("bigquery", "select * from `other-project.demo.orders`"),
+        ("bigquery", "select * from `local.demo.orders*`"),
+        ("bigquery", "select * from `local.demo.private`"),
+    ],
+)
+def test_explore_validates_every_catalog_schema_and_table(dialect, sql):
+    with pytest.raises(GuardError):
+        validate(sql, dialect, ["demo"], 100, allowed_tables={("demo", "orders")}, catalog="local")
+
+
+@pytest.mark.parametrize(
+    "dialect,sql",
+    [
+        ("postgres", 'SELECT * FROM local.DEMO."orders" FETCH FIRST 3 ROWS ONLY'),
+        (
+            "postgres",
+            "WITH Recent AS (SELECT * FROM demo.orders) SELECT * FROM recent LIMIT 3; -- done",
+        ),
+        ("bigquery", "SELECT * FROM `local.demo.orders` LIMIT 3"),
+    ],
+)
+def test_explore_resolves_physical_sources_and_preserves_small_limits(dialect, sql):
+    result = validate(
+        sql, dialect, ["demo"], 100, allowed_tables={("demo", "orders")}, catalog="local"
+    )
+    assert result.tables == ["demo.orders"]
+    assert "LIMIT 3" in result.sql
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "bigquery"])
+def test_explore_editor_and_csv_guard_resolve_ctes_without_an_injected_limit(dialect):
+    """The editor and export share scope checks even when no page LIMIT is added."""
+    source = "`local.demo.orders`" if dialect == "bigquery" else "demo.orders"
+    allowed = {("demo", "orders")}
+    prefix = f"WITH selected AS (SELECT id FROM {source})"
+    valid = validate(
+        f"{prefix} SELECT id FROM selected",
+        dialect,
+        ["demo"],
+        None,
+        allowed_tables=allowed,
+        catalog="local",
+    )
+    assert valid.tables == ["demo.orders"]
+    assert "LIMIT" not in valid.sql
+
+    with pytest.raises(GuardError):
+        validate(
+            f"{prefix} SELECT * FROM selected JOIN demo.other USING (id)",
+            dialect,
+            ["demo"],
+            None,
+            allowed_tables=allowed,
+            catalog="local",
+        )
+
+
+def test_explore_editor_and_csv_guard_reject_multiple_statements_without_a_limit():
+    with pytest.raises(GuardError):
+        validate(
+            "SELECT id FROM demo.orders; SELECT id FROM demo.orders",
+            "postgres",
+            ["demo"],
+            None,
+            allowed_tables={("demo", "orders")},
+            catalog="local",
+        )

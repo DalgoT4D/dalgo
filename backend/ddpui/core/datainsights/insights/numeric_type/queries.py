@@ -120,12 +120,14 @@ class DataStats(ColInsight):
         if len(result) > 0:
             return {
                 self.columns[0].name: {
-                    "mean": float(result[0]["mean"]) if result[0]["mean"] else None,
-                    "median": (float(result[0]["median"]) if result[0]["median"] else None),
-                    "mode": float(result[0]["mode"]) if result[0]["mode"] else None,
+                    "mean": float(result[0]["mean"]) if result[0]["mean"] is not None else None,
+                    "median": (
+                        float(result[0]["median"]) if result[0]["median"] is not None else None
+                    ),
+                    "mode": float(result[0]["mode"]) if result[0]["mode"] is not None else None,
                     "other_modes": [
-                        (float(other_mode) if other_mode else None)
-                        for other_mode in result[0]["other_modes"]
+                        (float(other_mode) if other_mode is not None else None)
+                        for other_mode in (result[0]["other_modes"] or [])
                     ],
                 }
             }

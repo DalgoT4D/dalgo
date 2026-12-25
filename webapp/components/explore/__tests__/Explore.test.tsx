@@ -1,38 +1,19 @@
 // components/explore/__tests__/Explore.test.tsx
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { buildTableTree, tableNodeId } from '../tableTree';
 import { Explore } from '../Explore';
 import { mockWarehouseTables } from './explore-mock-data';
 
-// Mock echarts
-jest.mock('echarts/core', () => ({
-  use: jest.fn(),
-  init: jest.fn(),
-}));
-
-jest.mock('echarts/charts', () => ({
-  BarChart: {},
-  ScatterChart: {},
-}));
-
-jest.mock('echarts/components', () => ({
-  GridComponent: {},
-  TooltipComponent: {},
-  LegendComponent: {},
-  MarkLineComponent: {},
-  MarkPointComponent: {},
-}));
-
-jest.mock('echarts/renderers', () => ({
-  CanvasRenderer: {},
-}));
-
-// Mock chart components
 jest.mock('../StatisticsPane', () => ({
   StatisticsPane: () => <div data-testid="statistics-pane">Statistics Pane</div>,
 }));
 
 jest.mock('../PreviewPane', () => ({
   PreviewPane: () => <div data-testid="preview-pane">Preview Pane</div>,
+}));
+
+jest.mock('../ExploreWorkspace', () => ({
+  ExploreWorkspace: () => <div data-testid="explore-workspace">Explore workspace</div>,
 }));
 
 // Mock the hooks
@@ -49,7 +30,7 @@ jest.mock('@/hooks/api/useWarehouse', () => ({
 
 jest.mock('@/hooks/api/useFeatureFlags', () => ({
   useFeatureFlags: jest.fn(() => ({
-    isFeatureFlagEnabled: jest.fn(() => true),
+    isFeatureFlagEnabled: jest.fn((key) => key === 'DATA_STATISTICS'),
   })),
   FeatureFlagKeys: {
     DATA_STATISTICS: 'DATA_STATISTICS',
@@ -72,24 +53,24 @@ jest.mock('@/lib/rbac', () => {
 
 // Mock the store with a proper implementation that supports selectors
 const mockReset = jest.fn();
-const mockSetSelectedTable = jest.fn();
-const mockSetActiveTab = jest.fn();
+const mockOpenTable = jest.fn();
 const mockSetSidebarWidth = jest.fn();
-const mockSetSearchTerm = jest.fn();
 
 const mockStoreState = {
   selectedTable: null as unknown,
-  activeTab: 'preview',
+  activeTableKey: '',
   sidebarWidth: 280,
-  searchTerm: '',
-  setSelectedTable: mockSetSelectedTable,
-  setActiveTab: mockSetActiveTab,
+  openTables: [] as const,
+  closedTables: [] as const,
+  workspaceRevision: 0,
+  openTable: mockOpenTable,
   setSidebarWidth: mockSetSidebarWidth,
-  setSearchTerm: mockSetSearchTerm,
+  pruneClosed: jest.fn(),
   reset: mockReset,
 };
 
 jest.mock('@/stores/exploreStore', () => ({
+  SQL_TAB: 'sql',
   useExploreStore: jest.fn((selector?: (state: typeof mockStoreState) => unknown) => {
     if (typeof selector === 'function') {
       return selector(mockStoreState);
@@ -122,17 +103,12 @@ describe('Explore Component', () => {
 
   it('shows empty state when no table is selected', () => {
     render(<Explore />);
-    expect(
-      screen.getByText('Select a table from the sidebar to view its data')
-    ).toBeInTheDocument();
+    expect(screen.getByTestId('explore-workspace')).toBeInTheDocument();
   });
 
-  it('renders page title and subtitle', () => {
+  it('renders the page title', () => {
     render(<Explore />);
     expect(screen.getByTestId('explore-page-title')).toHaveTextContent('Explore');
-    expect(screen.getByTestId('explore-page-subtitle')).toHaveTextContent(
-      'View your tables in the warehouse'
-    );
   });
 });
 
@@ -150,10 +126,31 @@ describe('Explore Component with data', () => {
     });
   });
 
-  it('renders warehouse tables in the tree area', () => {
+  it('selects the table exactly once per click and never selects folders', () => {
     render(<Explore />);
-    // The tree renders when data is available
-    expect(screen.getByTestId('tree-search-input')).toBeInTheDocument();
+    const folder = screen.getByTestId('schema-public');
+    fireEvent.click(folder);
+    expect(screen.queryByTestId('table-users')).not.toBeInTheDocument();
+    expect(mockOpenTable).not.toHaveBeenCalled();
+    fireEvent.click(folder);
+    fireEvent.click(screen.getByTestId('table-users'));
+    expect(mockOpenTable).toHaveBeenCalledTimes(1);
+    expect(mockOpenTable).toHaveBeenCalledWith('', 'public', 'users');
+  });
+
+  it('distinguishes qualified names in Explore and keeps the original Canvas node IDs', () => {
+    const tables = [
+      { ...mockWarehouseTables[0], schema: 'a-b', name: 'c' },
+      { ...mockWarehouseTables[1], schema: 'a', name: 'b-c' },
+      { ...mockWarehouseTables[2], schema: 'other', name: 'c' },
+    ];
+    const ids = buildTableTree(tables, false).map((group) => group.children[0].id);
+    expect(new Set(ids).size).toBe(3);
+    expect(ids[0]).toBe(tableNodeId('a-b', 'c'));
+    const canvas = buildTableTree(tables, true);
+    expect(canvas[0].children.map((group) => group.children[0].id)).toEqual(
+      tables.map((t) => t.id)
+    );
   });
 });
 
@@ -172,7 +169,6 @@ describe('Explore Component loading state', () => {
 
   it('shows loading indicator when tables are loading', () => {
     render(<Explore />);
-    // When loading, the component still renders the layout
-    expect(screen.getByTestId('tree-search-input')).toBeInTheDocument();
+    expect(screen.getByText(/Fetching latest schemas and tables/)).toBeInTheDocument();
   });
 });

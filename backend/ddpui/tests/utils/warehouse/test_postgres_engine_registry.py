@@ -1,4 +1,5 @@
 import os
+import secrets
 import threading
 
 import django
@@ -124,6 +125,17 @@ def test_fingerprint_is_order_independent_but_type_scoped():
 
     assert same == reordered
     assert same != other_wtype
+    # Bind the warehouse type to the digest as well as the human-readable prefix.
+    assert same.split(":", 1)[1] != other_wtype.split(":", 1)[1]
+
+
+def test_fingerprint_is_scoped_to_the_registry(monkeypatch):
+    """The same configuration is reusable only within the same registry key."""
+    original = postgres_engine_registry.fingerprint("postgres", PG_CREDS)
+    assert postgres_engine_registry.fingerprint("postgres", dict(PG_CREDS)) == original
+
+    monkeypatch.setattr(postgres_engine_registry, "_FINGERPRINT_KEY", secrets.token_bytes(32))
+    assert postgres_engine_registry.fingerprint("postgres", PG_CREDS) != original
 
 
 def test_fingerprint_does_not_leak_the_password():

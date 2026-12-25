@@ -1,7 +1,8 @@
 'use client';
 
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import { apiGet, apiPost, apiPut, apiDelete, apiGetBinary } from '@/lib/api';
+import { ExploreCountCache, PREVIEW_TTL } from '@/stores/exploreCache';
 import type { Warehouse, DestinationDefinition } from '@/types/warehouse';
 import type { ConnectionSpecification } from '@/components/connectors/types';
 
@@ -9,6 +10,7 @@ import type {
   WarehouseTable,
   TableColumn,
   TableColumnWithType,
+  TableStructure,
   MetricsRequest,
 } from '@/types/explore';
 
@@ -146,20 +148,32 @@ export function useWarehouseTables(fresh?: boolean) {
 
 // Fetch table columns
 export function useTableColumns(schema: string | null, table: string | null) {
-  const url = schema && table ? `/api/warehouse/table_columns/${schema}/${table}` : null;
+  const url =
+    schema && table
+      ? `/api/warehouse/table_columns/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`
+      : null;
 
   return useSWR<TableColumn[]>(url, apiGet, {
     revalidateOnFocus: false,
   });
 }
 
-// Fetch table column types (for statistics)
-export function useTableColumnTypes(schema: string | null, table: string | null) {
-  const url = schema && table ? `/api/warehouse/v1/table_data/${schema}/${table}` : null;
-
-  return useSWR<TableColumnWithType[]>(url, apiGet, {
-    revalidateOnFocus: false,
-  });
+// The Explore reader only returns catalog metadata. Legacy orgs still use their
+// existing column endpoint, which doesn't expose keys or a qualified SQL name.
+export function useTableStructure(schema: string, table: string, org?: string) {
+  const params = new URLSearchParams({ schema_name: schema, table_name: table });
+  const url = org
+    ? '/api/warehouse/explore/structure?' + params
+    : `/api/warehouse/v1/table_data/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`;
+  return useSWR<TableStructure>(
+    [url, org],
+    async ([path]) => {
+      if (org) return apiGet(path, { expectedOrg: org });
+      const columns: TableColumnWithType[] = await apiGet(path);
+      return { schema, table, columns };
+    },
+    { revalidateOnFocus: false, shouldRetryOnError: false }
+  );
 }
 
 // Fetch table data (paginated)
@@ -185,7 +199,7 @@ export function useTableData(
 
   const url =
     schema && table
-      ? `/api/warehouse/table_data/${schema}/${table}?${searchParams.toString()}`
+      ? `/api/warehouse/table_data/${encodeURIComponent(schema)}/${encodeURIComponent(table)}?${searchParams.toString()}`
       : null;
 
   return useSWR<Record<string, unknown>[]>(url, apiGet, {
@@ -196,16 +210,34 @@ export function useTableData(
 
 // Fetch row count
 export function useTableCount(schema: string | null, table: string | null) {
-  const url = schema && table ? `/api/warehouse/table_count/${schema}/${table}` : null;
+  const { cache } = useSWRConfig();
+  const scope = cache instanceof ExploreCountCache ? cache : undefined;
+  const url =
+    schema && table
+      ? `/api/warehouse/table_count/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`
+      : null;
 
-  return useSWR<{ total_rows: number }>(url, apiGet, {
+  // Scoped counts live as long as their preview. Charts and the legacy page
+  // continue using their usual SWR revalidation policy.
+  const options = scope && { expectedOrg: scope.org, signal: scope.controller.signal };
+  return useSWR<{ total_rows: number }>(url, scope ? (path) => apiGet(path, options) : apiGet, {
     revalidateOnFocus: false,
+    ...(scope && {
+      revalidateIfStale: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+      onSuccess: () => {
+        scope.expiresAt = Date.now() + PREVIEW_TTL;
+      },
+    }),
   });
 }
 
 // Download table as CSV (imperative, not hook)
 export async function downloadTableCSV(schema: string, table: string): Promise<void> {
-  const blob = await apiGetBinary(`/api/warehouse/download/${schema}/${table}`);
+  const blob = await apiGetBinary(
+    `/api/warehouse/download/${encodeURIComponent(schema)}/${encodeURIComponent(table)}`
+  );
 
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -218,29 +250,41 @@ export async function downloadTableCSV(schema: string, table: string): Promise<v
 }
 
 // Request statistics calculation (returns task_id)
-export async function requestTableMetrics(params: MetricsRequest): Promise<{ task_id: string }> {
-  return apiPost('/api/warehouse/insights/metrics/', params);
+export async function requestTableMetrics(
+  params: MetricsRequest,
+  org?: string
+): Promise<{ task_id: string }> {
+  return apiPost('/api/warehouse/insights/metrics/', params, { expectedOrg: org });
 }
 
 // Poll task status
-export function useTaskStatus(taskId: string | null, options?: { refreshInterval?: number }) {
+export function useTaskStatus(
+  taskId: string | null,
+  options?: { refreshInterval?: number; org?: string }
+) {
   const url = taskId ? `/api/tasks/${taskId}?hashkey=data-insights` : null;
 
-  return useSWR<{ progress: Array<{ status: string; results?: unknown }> }>(url, apiGet, {
-    refreshInterval: (data) => {
-      if (!data) return options?.refreshInterval ?? 5000;
-      const latest = data.progress?.[data.progress.length - 1];
-      if (
-        latest?.status === 'completed' ||
-        latest?.status === 'failed' ||
-        latest?.status === 'error'
-      ) {
-        return 0; // Stop polling
-      }
-      return options?.refreshInterval ?? 5000;
-    },
-    revalidateOnFocus: false,
-  });
+  return useSWR<{ progress: Array<{ status: string; results?: unknown }> }>(
+    url,
+    (path: string) => apiGet(path, { expectedOrg: options?.org }),
+    {
+      refreshInterval: (data) => {
+        if (!data) return options?.refreshInterval ?? 5000;
+        const latest = data.progress?.[data.progress.length - 1];
+        if (
+          latest?.status === 'completed' ||
+          latest?.status === 'failed' ||
+          latest?.status === 'error'
+        ) {
+          return 0; // Stop polling
+        }
+        return options?.refreshInterval ?? 5000;
+      },
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    }
+  );
 }
 
 // Sync warehouse tables (trigger refresh)

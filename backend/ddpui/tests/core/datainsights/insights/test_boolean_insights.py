@@ -169,6 +169,19 @@ def test_data_stats_query_uniqueness_of_query_id(boolean_payload):
     assert data_stats_insights1.query_id() != data_stats_insights2.query_id()
 
 
-def test_data_stats_query_generate_sql():
-    """TODO"""
-    pass
+@pytest.mark.parametrize(
+    ("values", "expected"), [([True, False, True, None], (2, 1)), ([None], (0, 0)), ([], (0, 0))]
+)
+def test_boolean_counts_include_each_value_and_ignore_nulls(boolean_payload, values, expected):
+    from sqlalchemy import create_engine
+
+    boolean_payload["db_schema"] = "main"
+    boolean_payload["columns"][0].update(data_type=bool, translated_type=TranslateColDataType.BOOL)
+    stats = BooleanColInsights(**boolean_payload).insights[0]
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE test_table (col1 BOOLEAN)")
+        if values:
+            connection.exec_driver_sql("INSERT INTO test_table VALUES (?)", [(v,) for v in values])
+        row = connection.execute(stats.generate_sql()).mappings().one()
+    assert (row["countTrue"], row["countFalse"]) == expected

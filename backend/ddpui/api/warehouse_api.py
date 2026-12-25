@@ -3,24 +3,35 @@ from typing import List
 import json
 import csv
 from io import StringIO
+from tempfile import TemporaryFile
 import sqlparse
 from sqlparse.tokens import Keyword, Number, Token
-import uuid
 import sqlalchemy
 from ninja import Router
 from ninja.errors import HttpError
 import sqlalchemy.exc
 
-from django.http import StreamingHttpResponse
+from asgiref.sync import sync_to_async
+from django.core.handlers.asgi import ASGIRequest
+from django.http import FileResponse, StreamingHttpResponse
 from ddpui import auth
 from ddpui.core import dbtautomation_service
+from ddpui.core.explore import service as explore
+from ddpui.core.explore.access import (
+    explore_access,
+    explore_sql_access,
+    issue_insights_id,
+    warehouse_access,
+)
+from ddpui.core.explore.preview import require_column
+from ddpui.core.explore.structure import table_structure
+from ddpui.utils.response_wrapper import ApiResponse, api_response
 from ddpui.core.warehousefunctions import get_warehouse_data, fetch_warehouse_tables
 from ddpui.core.rls.row_scope import UNRESTRICTED
 from ddpui.models.org import OrgWarehouse
 from ddpui.models.org_user import OrgUser
-from ddpui.models.tasks import TaskProgressHashPrefix
+from ddpui.core.datainsights.progress import InsightsProgress
 from ddpui.utils.custom_logger import CustomLogger
-from ddpui.utils.taskprogress import TaskProgress
 from ddpui.utils.singletaskprogress import SingleTaskProgress
 from ddpui.auth import has_permission
 
@@ -29,6 +40,11 @@ from ddpui.core.datainsights.generate_result import GenerateResult, poll_for_col
 from ddpui.celeryworkers.tasks import summarize_warehouse_results
 
 from ddpui.schemas.warehouse_api_schemas import (
+    ExplorePreviewRequest,
+    ExploreQueryDownloadRequest,
+    ExploreQueryRequest,
+    ExploreQueryResult,
+    ExploreResult,
     RequestorColumnSchema,
     AskWarehouseRequest,
     SaveLlmSessionRequest,
@@ -48,33 +64,124 @@ warehouse_router = Router()
 logger = CustomLogger("ddpui")
 
 
+@warehouse_router.get("/explore/structure")
+@explore_access
+def get_explore_structure(request, schema_name: str, table_name: str):
+    """Describe an accessible table without reading any of its data."""
+    return table_structure(request.explore_reader, schema_name, table_name)
+
+
+@warehouse_router.post("/explore/preview", response=ApiResponse[ExploreResult])
+@explore_access
+def post_explore_preview(request, payload: ExplorePreviewRequest):
+    """Return one ordered, filtered batch and an optional signed continuation."""
+    data = explore.preview(
+        request.explore_reader, request.orguser, request.explore_warehouse.pk, payload
+    )
+    return api_response(success=True, data=data)
+
+
+@warehouse_router.post("/explore/query", response=ApiResponse[ExploreQueryResult])
+@explore_sql_access
+def post_explore_query(request, payload: ExploreQueryRequest):
+    """Run a single bounded query under the active organization's SQL permission."""
+    data = explore.query(
+        request.explore_reader,
+        request.orguser,
+        request.explore_warehouse,
+        payload.sql,
+        cursor=payload.cursor,
+        offset=payload.offset,
+        page_token=payload.page_token,
+    )
+    return api_response(success=True, data=data)
+
+
+async def _async_csv_chunks(file):
+    # Django otherwise converts a synchronous file iterator into a list under ASGI.
+    read = sync_to_async(file.read)
+    while chunk := await read(64 * 1024):
+        yield chunk
+
+
+@warehouse_router.post("/explore/query/download")
+@explore_sql_access
+def post_explore_query_download(request, payload: ExploreQueryDownloadRequest):
+    """Export a truncated query under the active organization's SQL permission."""
+    return _explore_csv_response(
+        request,
+        "query-results.csv",
+        explore.write_query_csv,
+        request.orguser,
+        request.explore_warehouse,
+        payload,
+    )
+
+
+def _explore_csv_response(request, filename, write_csv, *args):
+    # Finish the query before committing HTTP 200, so a late warehouse error
+    # cannot leave the user with a partial CSV. FileResponse closes the anonymous
+    # temporary file when the response is completed or interrupted.
+    output = TemporaryFile(mode="w+", encoding="utf-8", newline="")
+    try:
+        write_csv(request.explore_reader, *args, output)
+        output.seek(0)
+        binary = output.detach()
+    except BaseException:
+        output.close()
+        raise
+    response = FileResponse(
+        binary,
+        as_attachment=True,
+        filename=filename,
+        content_type="text/csv; charset=utf-8",
+    )
+    if isinstance(request, ASGIRequest):
+        response.streaming_content = _async_csv_chunks(binary)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 @warehouse_router.get("/tables/{schema_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table(request, schema_name: str):
     """Fetches table names from a warehouse"""
+    if request.explore_reader:
+        return sorted(
+            name for schema, name in request.explore_reader.tables() if schema == schema_name
+        )
     return get_warehouse_data(request, "tables", schema_name=schema_name)
 
 
 @warehouse_router.get("/schemas")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_schema(request):
     """Fetches schema names from a warehouse"""
+    if request.explore_reader:
+        return sorted({schema for schema, _ in request.explore_reader.tables()})
     return get_warehouse_data(request, "schemas")
 
 
 @warehouse_router.get("/table_columns/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table_columns(request, schema_name: str, table_name: str):
     """Fetches column names for a specific table from a warehouse"""
+    if request.explore_reader:
+        return [
+            {"name": col.name, "data_type": col.data_type}
+            for col in request.explore_reader.columns(schema_name, table_name)
+        ]
     return get_warehouse_data(
         request, "table_columns", schema_name=schema_name, table_name=table_name
     )
 
 
 @warehouse_router.get("/column-values/{schema_name}/{table_name}/{column_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_column_values(request, schema_name: str, table_name: str, column_name: str):
     """Fetches distinct values for a specific column from a table using query builder"""
+    if request.explore_reader:
+        return explore.column_values(request.explore_reader, schema_name, table_name, column_name)
     orguser = request.orguser
     org = orguser.org
 
@@ -133,7 +240,7 @@ def get_column_values(request, schema_name: str, table_name: str, column_name: s
 
 
 @warehouse_router.get("/table_data/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table_data(
     request,
     schema_name: str,
@@ -144,6 +251,10 @@ def get_table_data(
     order: int = 1,
 ):
     """Fetches data from a specific table in a warehouse"""
+    if request.explore_reader:
+        return explore.table_rows(
+            request.explore_reader, schema_name, table_name, page, limit, order_by, order
+        )
     return get_warehouse_data(
         request,
         "table_data",
@@ -157,9 +268,11 @@ def get_table_data(
 
 
 @warehouse_router.get("/table_count/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_table_count(request, schema_name: str, table_name: str):
     """Fetches the total number of rows for a specified table."""
+    if request.explore_reader:
+        return {"total_rows": explore.table_count(request.explore_reader, schema_name, table_name)}
     try:
         org_user = request.orguser
         org_warehouse = OrgWarehouse.objects.filter(org=org_user.org).first()
@@ -193,7 +306,7 @@ def get_json_column_spec(request, source_schema: str, input_name: str, json_colu
 
 
 @warehouse_router.get("/v1/table_data/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_warehouse_table_columns_spec(request, schema_name: str, table_name: str):
     """
     Get the json column(s) spec of a table in a warehouse
@@ -205,6 +318,12 @@ def get_warehouse_table_columns_spec(request, schema_name: str, table_name: str)
     org_warehouse = OrgWarehouse.objects.filter(org=org).first()
     if not org_warehouse:
         raise HttpError(404, "Please set up your warehouse first")
+
+    if request.explore_reader:
+        request.explore_reader.columns(schema_name, table_name)
+        credentials = secretsmanager.retrieve_warehouse_credentials(org_warehouse)
+        wclient = WarehouseFactory.connect(credentials, wtype=org_warehouse.wtype)
+        return wclient.get_table_columns(schema_name, table_name)
 
     credentials = secretsmanager.retrieve_warehouse_credentials(org_warehouse)
 
@@ -221,7 +340,7 @@ def get_warehouse_table_columns_spec(request, schema_name: str, table_name: str)
 
 
 @warehouse_router.post("/insights/metrics/")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def post_data_insights(request, payload: RequestorColumnSchema):
     """
     Run all the require queries to fetch insights for a column
@@ -234,10 +353,14 @@ def post_data_insights(request, payload: RequestorColumnSchema):
     if not org_warehouse:
         raise HttpError(404, "Please set up your warehouse first")
 
-    try:
-        task_id = str(uuid.uuid4())
+    if request.explore_reader:
+        columns = request.explore_reader.columns(payload.db_schema, payload.db_table)
+        require_column(columns, payload.column_name)
 
-        taskprogress = TaskProgress(task_id, TaskProgressHashPrefix.DATAINSIGHTS)
+    try:
+        task_id = issue_insights_id(orguser)
+
+        taskprogress = InsightsProgress(task_id)
         taskprogress.add(
             {
                 "message": "Fetching insights",
@@ -246,7 +369,9 @@ def post_data_insights(request, payload: RequestorColumnSchema):
             }
         )
 
-        poll_for_column_insights.delay(org_warehouse.id, payload.model_dump(), task_id)
+        poll_for_column_insights.delay(
+            org_warehouse.id, payload.model_dump(), task_id, use_reader=bool(request.explore_reader)
+        )
 
         return {"task_id": task_id}
     except Exception as err:
@@ -255,9 +380,18 @@ def post_data_insights(request, payload: RequestorColumnSchema):
 
 
 @warehouse_router.get("/download/{schema_name}/{table_name}")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_download_warehouse_data(request, schema_name: str, table_name: str):
     """Stream and download data from a table in the warehouse"""
+
+    if request.explore_reader:
+        return _explore_csv_response(
+            request,
+            f"{schema_name}__{table_name}.csv",
+            explore.write_table_csv,
+            schema_name,
+            table_name,
+        )
 
     orguser = request.orguser
     org = orguser.org
@@ -266,52 +400,40 @@ def get_download_warehouse_data(request, schema_name: str, table_name: str):
     if not org_warehouse:
         raise HttpError(404, "Please set up your warehouse first")
 
-    def stream_warehouse_data(
-        request, schema_name, table_name, page_size=10, order_by=None, order=1
-    ):
-        page = 1
-        header_written = False
-        output = StringIO()
-        data: list[dict] = get_warehouse_data(
+    def fetch_page(page, page_size=30000):
+        return get_warehouse_data(
             request,
             "table_data",
             schema_name=schema_name,
             table_name=table_name,
             page=page,
             limit=page_size,
-            order_by=order_by,
-            order=order,
+            order_by=None,
+            order=1,
         )
-        writer = csv.DictWriter(output, fieldnames=data[0].keys() if data else [])
-        while len(data) > 0:
-            logger.info("Length of data: %s", len(data))
-            for i, row in enumerate(data):
-                if i == 0 and not header_written:
-                    writer.writeheader()
-                    header_written = True
-                else:
-                    writer.writerow(row)
 
-            yield output.getvalue()
-            output.truncate(0)
-            output.seek(0)
-            page += 1
-            logger.info(f"Streaming page {page} of {schema_name}.{table_name}")
-            data = get_warehouse_data(
-                request,
-                "table_data",
-                schema_name=schema_name,
-                table_name=table_name,
-                page=page,
-                limit=page_size,
-                order_by=order_by,
-                order=order,
-            )
-        output.close()
+    # Check grants and fetch the first page before committing streaming response headers.
+    first = fetch_page(1)
+    fields = list(first[0]) if first else []
+
+    def stream_warehouse_data():
+        with StringIO() as output:
+            writer = csv.DictWriter(output, fieldnames=fields)
+            if fields:
+                writer.writeheader()
+            page, data = 1, first
+            while data:
+                writer.writerows(data)
+                yield output.getvalue()
+                output.truncate(0)
+                output.seek(0)
+                page += 1
+                data = fetch_page(page)
+            if not first:
+                yield output.getvalue()
 
     response = StreamingHttpResponse(
-        stream_warehouse_data(request, schema_name, table_name, page_size=30000),
-        content_type="application/octet-stream",
+        stream_warehouse_data(), content_type="application/octet-stream"
     )
     response["Content-Disposition"] = f"attachment; filename={schema_name}__{table_name}.csv"
 
@@ -512,12 +634,16 @@ def get_warehouse_llm_analysis_sessions(
 
 
 @warehouse_router.get("/sync_tables")
-@has_permission(["can_view_warehouse_data"])
+@warehouse_access
 def get_warehouse_schemas_and_tables(request, fresh: int = 0):
     """
     Get all tables under all schemas in the warehouse
     Read from warehouse directly if no cache is found
     """
+    if request.explore_reader:
+        # Return only this reader's tables. The ingestion cache uses different grants.
+        return explore.list_tables(request.explore_reader, request.explore_warehouse)
+
     orguser: OrgUser = request.orguser
     org = orguser.org
 

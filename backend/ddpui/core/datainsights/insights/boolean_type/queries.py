@@ -39,25 +39,12 @@ class DataStats(ColInsight):
         col = self.columns[0]
         bool_col: ColumnClause = column(col.name)
 
-        query = self.builder.add_column(
-            func.sum(
-                case(
-                    [(bool_col is True, 1)],
-                    else_=0,
-                )
-            ).label("countTrue"),
-        ).add_column(
-            func.sum(
-                case(
-                    [(bool_col is False, 1)],
-                    else_=0,
-                )
-            ).label("countFalse"),
-        )
-
+        # SQL IS tests run against each row. COUNT skips NULL and returns 0 for
+        # empty tables, including columns where every value is NULL.
         return (
-            query.fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
-            .where_clause(bool_col.isnot(None))
+            self.builder.add_column(func.count(case((bool_col.is_(True), 1))).label("countTrue"))
+            .add_column(func.count(case((bool_col.is_(False), 1))).label("countFalse"))
+            .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .build()
         )
 

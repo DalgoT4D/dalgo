@@ -36,6 +36,7 @@ export function createMockTableColumnWithType(
 ): TableColumnWithType {
   return {
     name: 'id',
+    data_type: 'integer',
     translated_type: TranslatedDataType.NUMERIC,
     ...overrides,
   };

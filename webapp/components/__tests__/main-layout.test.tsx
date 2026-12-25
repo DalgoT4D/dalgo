@@ -47,6 +47,11 @@ describe('getNavItems', () => {
     const items = getNavItems('/', false, () => false, undefined, ROLES.MEMBER);
     const dataItem = items.find((item) => item.title === 'Data');
     expect(dataItem?.hide).toBeFalsy();
+    const explore = dataItem?.children?.find((item) => item.title === 'Explore');
+    expect(explore?.visibleToRoles).toEqual(
+      expect.arrayContaining([ROLES.ADMIN, ROLES.ANALYST, ROLES.SUPER_ADMIN])
+    );
+    expect(explore?.visibleToRoles).not.toContain(ROLES.MEMBER);
   });
 
   it('shows Impact and KPIs for all roles including member', () => {

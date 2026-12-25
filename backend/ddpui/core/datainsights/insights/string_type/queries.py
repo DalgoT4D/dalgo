@@ -34,28 +34,41 @@ class DistributionChart(ColInsight):
             }
         )
 
-    def generate_sql(self):
-        """
-        Returns a sqlalchemy query ready to be executed by an engine
-        Computes basic stats
-        """
+    def _top_values(self):
         if len(self.columns) < 1:
             raise ValueError("No column specified")
 
         col = self.columns[0]
         string_col: ColumnClause = column(col.name)
 
-        subquery = (
+        return (
             self.builder.add_column(string_col.label("category"))
             .add_column(func.count().label("count"))
             .where_clause(string_col.isnot(None))
             .fetch_from(self.db_table, self.db_schema, UNRESTRICTED)
             .group_cols_by(string_col.name)
-            .order_cols_by([("count", "desc")])
+            .order_cols_by([("count", "desc"), ("category", "asc")])
             .limit_rows(5)
-            .subquery()
         )
 
+    def top_values_sql(self):
+        """Explore already knows the total and null counts. Avoid a second scan
+        and keep a literal 'other' value distinct from the remaining rows."""
+        # Group by complete values, then limit only the displayed labels. A
+        # multi-megabyte notes field should not become a Redis task payload.
+        top = self._top_values().subquery()
+        value = top.c.category
+        label = case(
+            [(func.length(value) > 256, func.concat(func.substr(value, 1, 256), "…"))],
+            else_=value,
+        )
+        return select([label.label("category"), top.c.count]).order_by(
+            top.c.count.desc(), value.asc()
+        )
+
+    def generate_sql(self):
+        subquery = self._top_values().subquery()
+        string_col = column(self.columns[0].name)
         query = (
             self.builder.reset()
             .add_column(
@@ -245,8 +258,8 @@ class StringLengthStats(ColInsight):
                         else result[0]["mode"]
                     ),
                     "other_modes": [
-                        (float(other_mode) if other_mode else None)
-                        for other_mode in result[0]["other_modes"]
+                        (float(other_mode) if other_mode is not None else None)
+                        for other_mode in (result[0]["other_modes"] or [])
                     ],
                 }
             }

@@ -179,3 +179,14 @@ def test_data_stats_query_uniqueness_of_query_id(numeric_payload):
 def test_data_stats_query_generate_sql():
     """TODO"""
     pass
+
+
+def test_unique_values_have_no_modes(numeric_payload):
+    query = NumericColInsights(**numeric_payload).insights[0]
+    result = query.parse_results([{"mean": 0, "median": 0, "mode": None, "other_modes": None}])
+    assert result[query.columns[0].name] == {
+        "mean": 0,
+        "median": 0,
+        "mode": None,
+        "other_modes": [],
+    }

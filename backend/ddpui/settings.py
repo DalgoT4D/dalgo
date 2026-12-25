@@ -65,6 +65,12 @@ SECRET_KEY = os.getenv("DJANGOSECRET")
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DEBUG", "") == "True"
 
+# Separate pilot limits for a scrolling preview and a single interactive SQL result.
+EXPLORE_PREVIEW_BATCH_SIZE = int(os.getenv("EXPLORE_PREVIEW_BATCH_SIZE", "300"))
+EXPLORE_SQL_MAX_ROWS = int(os.getenv("EXPLORE_SQL_MAX_ROWS", "1000"))
+EXPLORE_TIMEOUT_SECONDS = int(os.getenv("EXPLORE_TIMEOUT_SECONDS", "15"))
+EXPLORE_BIGQUERY_MAX_BYTES = int(os.getenv("EXPLORE_BIGQUERY_MAX_BYTES", str(1024**3)))
+
 
 # CORS
 ALLOWED_HOSTS = [
